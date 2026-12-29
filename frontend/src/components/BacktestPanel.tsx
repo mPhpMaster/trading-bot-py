@@ -1,0 +1,293 @@
+import React, { useState } from 'react'
+import { AlertCircle, BarChart3, Play, X } from 'lucide-react'
+import { BacktestResponse, StrategyInfo, api } from '../api/client'
+import { formatUserError } from '../utils/errors'
+import { usePersistedState } from '../utils/usePersistedState'
+
+interface Props {
+  strategies: StrategyInfo[]
+  lang: 'ar' | 'en'
+}
+
+export const BacktestPanel: React.FC<Props> = ({ strategies, lang }) => {
+  const [brokerId, setBrokerId] = usePersistedState('mbtb_bt_broker', 'binance')
+  const [strategyId, setStrategyId] = usePersistedState('mbtb_bt_strategy', 'ema_crossover')
+  const [symbol, setSymbol] = usePersistedState('mbtb_bt_symbol', 'BTCUSDT')
+  const [interval, setInterval] = usePersistedState('mbtb_bt_interval', '1h')
+  const [limit, setLimit] = usePersistedState('mbtb_bt_limit', 250)
+  const [capital, setCapital] = usePersistedState('mbtb_bt_capital', 10000)
+  const [riskPct, setRiskPct] = usePersistedState('mbtb_bt_risk', 1.5)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [data, setData] = usePersistedState<BacktestResponse | null>('mbtb_bt_last_result', null)
+
+  const t = (ar: string, en: string) => (lang === 'ar' ? ar : en)
+
+  const run = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setLoading(true)
+    setError(null)
+    try {
+      const res = await api.runBacktest({
+        broker_id: brokerId,
+        strategy_id: strategyId,
+        symbol,
+        interval,
+        limit,
+        initial_capital: capital,
+        risk_per_trade_pct: riskPct,
+      })
+      setData(res)
+    } catch (err) {
+      setError(formatUserError(err, lang))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const eqPath = (() => {
+    const curve = data?.result.equity_curve || []
+    if (curve.length < 2) return ''
+    const vals = curve.map((p) => p.equity)
+    const min = Math.min(...vals)
+    const max = Math.max(...vals)
+    const span = max - min || 1
+    return vals
+      .map((v, i) => {
+        const x = (i / (vals.length - 1)) * 640
+        const y = 160 - ((v - min) / span) * 140
+        return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`
+      })
+      .join(' ')
+  })()
+
+  return (
+    <div className="space-y-6">
+      <form
+        onSubmit={run}
+        className="grid grid-cols-2 gap-3 rounded-xl border border-[#232b3e] bg-[#111622] p-5 md:grid-cols-6"
+      >
+        <div>
+          <label className="text-xs text-slate-400">{t('الاستراتيجية', 'Strategy')}</label>
+          <select
+            value={strategyId}
+            onChange={(e) => setStrategyId(e.target.value)}
+            className="mt-1 w-full rounded-lg border border-[#2a344d] bg-[#0b0e14] px-2.5 py-2 text-xs text-white"
+          >
+            {strategies.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="text-xs text-slate-400">{t('الوسيط الأساسي', 'Primary Broker')}</label>
+          <select
+            value={brokerId}
+            onChange={(e) => setBrokerId(e.target.value)}
+            className="mt-1 w-full rounded-lg border border-[#2a344d] bg-[#0b0e14] px-2.5 py-2 text-xs text-white"
+          >
+            <option value="binance">Binance Spot</option>
+            <option value="exness">Exness CFD</option>
+            <option value="capital">Capital.com CFD</option>
+            <option value="paper">Paper Engine</option>
+          </select>
+        </div>
+
+        <div>
+          <label className="text-xs text-slate-400">{t('الزوج / الأصل', 'Symbol')}</label>
+          <select
+            value={symbol}
+            onChange={(e) => setSymbol(e.target.value)}
+            className="mt-1 w-full rounded-lg border border-[#2a344d] bg-[#0b0e14] px-2.5 py-2 font-mono text-xs text-white"
+          >
+            <option value="BTCUSDT">BTCUSDT</option>
+            <option value="ETHUSDT">ETHUSDT</option>
+            <option value="SOLUSDT">SOLUSDT</option>
+            <option value="XAUUSD">XAUUSD</option>
+            <option value="EURUSD">EURUSD</option>
+          </select>
+        </div>
+
+        <div>
+          <label className="text-xs text-slate-400">{t('الإطار والشموع', 'Interval / Bars')}</label>
+          <div className="mt-1 flex gap-1.5">
+            <select
+              value={interval}
+              onChange={(e) => setInterval(e.target.value)}
+              className="w-1/2 rounded-lg border border-[#2a344d] bg-[#0b0e14] px-2 py-2 font-mono text-xs text-white"
+            >
+              <option value="15m">15m</option>
+              <option value="1h">1h</option>
+              <option value="4h">4h</option>
+              <option value="1d">1d</option>
+            </select>
+            <input
+              type="number"
+              min={80}
+              max={1000}
+              value={limit}
+              onChange={(e) => setLimit(Number(e.target.value))}
+              className="w-1/2 rounded-lg border border-[#2a344d] bg-[#0b0e14] px-2 py-2 font-mono text-xs text-white"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className="text-xs text-slate-400">{t('رأس المال / المخاطرة%', 'Capital / Risk%')}</label>
+          <div className="mt-1 flex gap-1.5">
+            <input
+              type="number"
+              value={capital}
+              onChange={(e) => setCapital(Number(e.target.value))}
+              className="w-2/3 rounded-lg border border-[#2a344d] bg-[#0b0e14] px-2 py-2 font-mono text-xs text-white"
+            />
+            <input
+              type="number"
+              step="0.5"
+              value={riskPct}
+              onChange={(e) => setRiskPct(Number(e.target.value))}
+              className="w-1/3 rounded-lg border border-[#2a344d] bg-[#0b0e14] px-2 py-2 font-mono text-xs text-white"
+            />
+          </div>
+        </div>
+
+        <div className="flex items-end">
+          <button
+            type="submit"
+            disabled={loading}
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-500 py-2 text-xs font-bold text-slate-950 transition hover:bg-emerald-400"
+          >
+            <Play className="h-3.5 w-3.5" />
+            {loading ? t('جاري الاختبار...', 'Running...') : t('تشغيل الاختبار', 'Run Backtest')}
+          </button>
+        </div>
+      </form>
+
+      {error && (
+        <div className="flex items-start justify-between gap-3 rounded-lg border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs leading-relaxed text-rose-100">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+            <span>{error}</span>
+          </div>
+          <button
+            onClick={() => setError(null)}
+            className="rounded p-0.5 text-rose-300 hover:bg-rose-500/20 hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {!data ? (
+        <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[#2a344d] bg-[#111622]/60 py-16 text-center">
+          <BarChart3 className="h-10 w-10 text-slate-500" />
+          <p className="mt-3 text-sm text-slate-300">
+            {t(
+              'شغّل الاختبار التاريخي لمقارنة أداء نفس الاستراتيجية بعد العمولات والسبريد على Binance و Exness و Capital.com.',
+              'Run a backtest to compare net PnL after fees & spreads across Binance, Exness, and Capital.com.'
+            )}
+          </p>
+        </div>
+      ) : (
+        <>
+          {/* KPI Strip */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            {[
+              {
+                label: t('الرصيد النهائي', 'Final Equity'),
+                value: `$${data.result.final_equity.toLocaleString()}`,
+                tone: data.result.net_profit >= 0 ? 'text-emerald-400' : 'text-rose-400',
+              },
+              {
+                label: t('العائد الصافي', 'Net Return'),
+                value: `${data.result.return_pct >= 0 ? '+' : ''}${data.result.return_pct}%`,
+                tone: data.result.return_pct >= 0 ? 'text-emerald-400' : 'text-rose-400',
+              },
+              { label: t('نسبة النجاح', 'Win Rate'), value: `${data.result.win_rate_pct}%`, tone: 'text-white' },
+              { label: t('أقصى تراجع', 'Max Drawdown'), value: `${data.result.max_drawdown_pct}%`, tone: 'text-amber-300' },
+              { label: t('إجمالي العمولات', 'Total Fees'), value: `$${data.result.total_fees}`, tone: 'text-slate-200' },
+              { label: t('عدد الصفقات', 'Trades'), value: String(data.result.total_trades), tone: 'text-slate-200' },
+            ].map((kpi) => (
+              <div key={kpi.label} className="rounded-xl border border-[#232b3e] bg-[#111622] p-4 tabular-nums">
+                <div className="text-[11px] text-slate-400">{kpi.label}</div>
+                <div className={`mt-1 font-mono text-lg font-semibold ${kpi.tone}`}>{kpi.value}</div>
+              </div>
+            ))}
+          </div>
+
+          {/* Equity Curve */}
+          <div className="rounded-xl border border-[#232b3e] bg-[#111622] p-5">
+            <h3 className="text-sm font-semibold text-white">
+              {t('منحنى نمو رأس المال (Equity Curve)', 'Equity Curve')}
+            </h3>
+            <div className="mt-3 h-44 w-full">
+              <svg viewBox="0 0 640 170" className="h-full w-full">
+                <path
+                  d={eqPath}
+                  fill="none"
+                  stroke={data.result.net_profit >= 0 ? '#10b981' : '#f43f5e'}
+                  strokeWidth="2.2"
+                />
+              </svg>
+            </div>
+          </div>
+
+          {/* Multi-Broker Comparison Table */}
+          <div className="rounded-xl border border-[#232b3e] bg-[#111622] p-5">
+            <h3 className="text-sm font-semibold text-white">
+              {t('مقارنة نفس الاستراتيجية على المنصات الثلاث (بعد التكاليف)', 'Multi-Broker Execution Comparison (Net of Costs)')}
+            </h3>
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full text-xs tabular-nums">
+                <thead className="border-b border-[#232b3e] text-slate-400">
+                  <tr>
+                    <th className="py-2 text-start">{t('المنصة', 'Broker')}</th>
+                    <th className="py-2 text-center">Short</th>
+                    <th className="py-2 text-end">{t('العمولة', 'Fee %')}</th>
+                    <th className="py-2 text-end">{t('السبريد', 'Spread')}</th>
+                    <th className="py-2 text-end">{t('إجمالي التكاليف', 'Total Fees')}</th>
+                    <th className="py-2 text-end">{t('الصفقات', 'Trades')}</th>
+                    <th className="py-2 text-end">{t('صافي الربح', 'Net PnL')}</th>
+                    <th className="py-2 text-end">{t('العائد %', 'Return %')}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#1b2234] font-mono">
+                  {data.comparison.map((row) => (
+                    <tr key={row.broker_id}>
+                      <td className="py-2.5 font-sans font-medium text-white">{row.broker_name}</td>
+                      <td className="py-2.5 text-center font-sans text-slate-300">
+                        {row.supports_short ? '✅' : 'Spot'}
+                      </td>
+                      <td className="py-2.5 text-end text-slate-300">{row.taker_fee_pct}%</td>
+                      <td className="py-2.5 text-end text-slate-300">{row.spread_bps} bps</td>
+                      <td className="py-2.5 text-end text-amber-300">${row.total_fees.toFixed(2)}</td>
+                      <td className="py-2.5 text-end text-slate-200">{row.total_trades}</td>
+                      <td
+                        className={`py-2.5 text-end font-semibold ${
+                          row.net_profit >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                        }`}
+                      >
+                        {row.net_profit >= 0 ? '+' : ''}${row.net_profit.toFixed(2)}
+                      </td>
+                      <td
+                        className={`py-2.5 text-end font-semibold ${
+                          row.return_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                        }`}
+                      >
+                        {row.return_pct >= 0 ? '+' : ''}
+                        {row.return_pct}%
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
