@@ -86,8 +86,9 @@ export const CommandCenter: React.FC<Props> = ({
     setBusyAction(symbol)
     setNotice(null)
     try {
+      const sleeveId = `${brokerId}:${symbol.toUpperCase()}`
       if (active) {
-        await api.stopBot()
+        await api.stopBot(sleeveId)
       } else {
         await api.startBot({
           broker_id: brokerId,
@@ -95,6 +96,7 @@ export const CommandCenter: React.FC<Props> = ({
           symbol,
           interval: '15m',
           poll_seconds: 15,
+          cooldown_seconds: 30,
         })
       }
       await onRefreshOverview()

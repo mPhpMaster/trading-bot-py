@@ -16,8 +16,10 @@ class DatabaseStore:
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path))
+        conn = sqlite3.connect(str(self.db_path), timeout=5.0)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=5000")
         return conn
 
     def _init_schema(self) -> None:
@@ -111,12 +113,53 @@ class DatabaseStore:
                 ),
             )
 
-    def list_orders(self, limit: int = 50) -> list[dict[str, Any]]:
+    def list_orders(self, limit: int = 50, broker: str | None = None) -> list[dict[str, Any]]:
         with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM orders ORDER BY created_at DESC LIMIT ?", (limit,)
-            ).fetchall()
+            if broker:
+                rows = conn.execute(
+                    "SELECT * FROM orders WHERE broker = ? ORDER BY created_at DESC LIMIT ?",
+                    (broker, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM orders ORDER BY created_at DESC LIMIT ?", (limit,)
+                ).fetchall()
         return [dict(r) for r in rows]
+
+    def clear_orders(self, broker: str | None = None) -> int:
+        with self._connect() as conn:
+            if broker:
+                cur = conn.execute("DELETE FROM orders WHERE broker = ?", (broker,))
+            else:
+                cur = conn.execute("DELETE FROM orders")
+            return int(cur.rowcount)
+
+    def get_daily_realized_pnl(self, broker: str | None = None) -> float:
+        today_iso = datetime.now(timezone.utc).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        ).isoformat()
+        with self._connect() as conn:
+            if broker:
+                rows = conn.execute(
+                    "SELECT raw_json FROM orders WHERE broker = ? AND created_at >= ?",
+                    (broker, today_iso),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT raw_json FROM orders WHERE created_at >= ?", (today_iso,)
+                ).fetchall()
+        total = 0.0
+        for row in rows:
+            raw_str = row["raw_json"]
+            if not raw_str:
+                continue
+            try:
+                raw = json.loads(raw_str)
+                if isinstance(raw, dict) and "realized_pnl" in raw:
+                    total += float(raw["realized_pnl"])
+            except Exception:
+                continue
+        return round(total, 4)
 
     def save_backtest_run(self, summary: dict[str, Any]) -> None:
         with self._connect() as conn:

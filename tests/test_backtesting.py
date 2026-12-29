@@ -66,3 +66,29 @@ def test_risk_manager_position_sizing_and_cost_calculator() -> None:
     cost = estimate_trading_costs(trade_value_usd=1000.0, commission_pct=0.10, trades_per_day=5, spread_bps=0.0, days=30)
     assert cost["daily_cost"] == 10.0
     assert cost["period_cost"] == 300.0
+
+
+def test_new_strategies_and_grid_optimizer() -> None:
+    from app.strategies.bollinger_breakout import BollingerBreakoutStrategy
+    from app.strategies.trend_pullback import TrendPullbackStrategy
+
+    candles = generate_synthetic_candles("BTCUSDT", interval="1h", limit=220, seed=13)
+    rules = TradingRules(symbol="BTCUSDT", taker_fee=0.001, typical_spread_bps=1.5, supports_short=True)
+    engine = BacktestEngine()
+
+    tp_res = engine.run("paper", TrendPullbackStrategy(), "BTCUSDT", "1h", candles, rules)
+    bb_res = engine.run("paper", BollingerBreakoutStrategy(), "BTCUSDT", "1h", candles, rules)
+    assert tp_res.final_equity > 0
+    assert bb_res.final_equity > 0
+
+    ranked = engine.optimize(
+        broker_id="paper",
+        strategy_factory=lambda p: BollingerBreakoutStrategy(p),
+        param_grid=[{"bb_period": 15, "std_mult": 1.8}, {"bb_period": 20, "std_mult": 2.0}],
+        symbol="BTCUSDT",
+        interval="1h",
+        candles=candles,
+        rules=rules,
+    )
+    assert len(ranked) == 2
+    assert ranked[0]["return_pct"] >= ranked[1]["return_pct"]

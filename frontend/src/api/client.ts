@@ -30,6 +30,65 @@ export interface Position {
   unrealized_pnl: number
   stop_loss?: number | null
   take_profit?: number | null
+  trailing_stop_pct?: number | null
+}
+
+export interface OrderRecord {
+  id: string
+  broker: string
+  symbol: string
+  side: 'BUY' | 'SELL'
+  order_type: string
+  quantity: number
+  price: number
+  commission: number
+  status: string
+  created_at: string
+  raw_json?: string
+}
+
+export interface SleeveInfo {
+  sleeve_id: string
+  broker_id: string
+  strategy_id: string
+  symbol: string
+  interval: string
+  poll_seconds: number
+  cooldown_seconds: number
+  trailing_stop_pct?: number | null
+  order_type: string
+  post_only: boolean
+  running: boolean
+  last_candle_ts?: number | null
+}
+
+export interface RiskSettings {
+  risk_per_trade_pct: number
+  max_position_pct: number
+  max_open_positions: number
+  max_daily_drawdown_pct: number
+}
+
+export interface NotificationSettings {
+  enabled: boolean
+  telegram_bot_token_set: boolean
+  telegram_chat_id: string
+  discord_webhook_set: boolean
+  notify_on_order: boolean
+  notify_on_sl_tp: boolean
+  notify_on_risk_lock: boolean
+}
+
+export interface OptimizeResultRow {
+  params: Record<string, number>
+  return_pct: number
+  net_profit: number
+  sharpe_ratio: number
+  win_rate_pct: number
+  max_drawdown_pct: number
+  total_trades: number
+  total_fees: number
+  profit_factor: number
 }
 
 export interface Candle {
@@ -101,7 +160,9 @@ export interface BacktestResponse {
 
 export interface BotStatus {
   running: boolean
+  active_count?: number
   config: Record<string, unknown>
+  sleeves?: SleeveInfo[]
   logs: { timestamp: string; level: string; message: string }[]
 }
 
@@ -251,8 +312,11 @@ export const api = {
       side: 'BUY' | 'SELL'
       order_type: 'MARKET' | 'LIMIT'
       quantity: number
+      price?: number | null
       stop_loss?: number | null
       take_profit?: number | null
+      trailing_stop_pct?: number | null
+      post_only?: boolean
     }
   ) =>
     request<{ order: Record<string, unknown> }>(`/brokers/${brokerId}/orders`, {
@@ -265,6 +329,17 @@ export const api = {
       method: 'POST',
     }),
 
+  resetPaper: (brokerId: string, initialBalance = 10000) =>
+    request<{ reset: boolean }>(`/brokers/${brokerId}/reset-paper`, {
+      method: 'POST',
+      body: JSON.stringify({ initial_balance: initialBalance }),
+    }),
+
+  getOrders: (brokerId?: string, limit = 50) =>
+    request<{ orders: OrderRecord[] }>(
+      `/orders?limit=${limit}${brokerId ? `&broker_id=${encodeURIComponent(brokerId)}` : ''}`
+    ),
+
   getStrategies: () => request<{ strategies: StrategyInfo[] }>('/strategies'),
 
   runBacktest: (payload: {
@@ -275,8 +350,29 @@ export const api = {
     limit: number
     initial_capital: number
     risk_per_trade_pct: number
+    params?: Record<string, number>
   }) =>
     request<BacktestResponse>('/backtest', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  optimizeBacktest: (payload: {
+    broker_id: string
+    strategy_id: string
+    symbol: string
+    interval: string
+    limit: number
+    initial_capital: number
+    risk_per_trade_pct: number
+  }) =>
+    request<{
+      strategy_id: string
+      symbol: string
+      interval: string
+      tested: number
+      top_results: OptimizeResultRow[]
+    }>('/backtest/optimize', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -289,6 +385,11 @@ export const api = {
     symbol: string
     interval: string
     poll_seconds: number
+    cooldown_seconds?: number
+    trailing_stop_pct?: number | null
+    order_type?: 'MARKET' | 'LIMIT'
+    post_only?: boolean
+    params?: Record<string, number>
   }) =>
     request<BotStatus>('/bot/start', {
       method: 'POST',
@@ -300,8 +401,11 @@ export const api = {
     strategy_id: string
     symbol: string
     interval: string
+    cooldown_seconds?: number
+    trailing_stop_pct?: number | null
   }) =>
     request<{
+      sleeve_id?: string
       signal: Record<string, unknown>
       order: Record<string, unknown> | null
       warning?: string | null
@@ -310,9 +414,32 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  stopBot: () => request<BotStatus>('/bot/stop', { method: 'POST' }),
+  stopBot: (sleeveId?: string) =>
+    request<BotStatus>('/bot/stop', {
+      method: 'POST',
+      body: JSON.stringify(sleeveId ? { sleeve_id: sleeveId } : {}),
+    }),
 
   emergencyStop: () => request<{ stopped: boolean; status: BotStatus }>('/bot/emergency-stop', { method: 'POST' }),
+
+  getRiskSettings: () => request<{ risk: RiskSettings }>('/settings/risk'),
+
+  updateRiskSettings: (payload: Partial<RiskSettings>) =>
+    request<{ risk: RiskSettings }>('/settings/risk', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  getNotificationSettings: () =>
+    request<{ notifications: NotificationSettings }>('/settings/notifications'),
+
+  updateNotificationSettings: (payload: Record<string, unknown>) =>
+    request<{ notifications: NotificationSettings }>('/settings/notifications', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  testNotification: () => request<{ sent: boolean; channels?: Record<string, string> }>('/notifications/test', { method: 'POST' }),
 
   getCommandCenterOverview: (brokerId = 'paper', timeframe = '1D', activityWindow = '30m') =>
     request<CommandCenterOverview>(

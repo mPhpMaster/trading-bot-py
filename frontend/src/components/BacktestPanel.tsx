@@ -1,15 +1,17 @@
 import React, { useState } from 'react'
-import { AlertCircle, BarChart3, Play, X } from 'lucide-react'
-import { BacktestResponse, StrategyInfo, api } from '../api/client'
+import { AlertCircle, BarChart3, Play, Sparkles, X } from 'lucide-react'
+import { BacktestResponse, OptimizeResultRow, StrategyInfo, api } from '../api/client'
 import { formatUserError } from '../utils/errors'
 import { usePersistedState } from '../utils/usePersistedState'
+import { DeskTheme } from './CommandCenter'
 
 interface Props {
   strategies: StrategyInfo[]
   lang: 'ar' | 'en'
+  theme: DeskTheme
 }
 
-export const BacktestPanel: React.FC<Props> = ({ strategies, lang }) => {
+export const BacktestPanel: React.FC<Props> = ({ strategies, lang, theme }) => {
   const [brokerId, setBrokerId] = usePersistedState('mbtb_bt_broker', 'binance')
   const [strategyId, setStrategyId] = usePersistedState('mbtb_bt_strategy', 'ema_crossover')
   const [symbol, setSymbol] = usePersistedState('mbtb_bt_symbol', 'BTCUSDT')
@@ -18,13 +20,18 @@ export const BacktestPanel: React.FC<Props> = ({ strategies, lang }) => {
   const [capital, setCapital] = usePersistedState('mbtb_bt_capital', 10000)
   const [riskPct, setRiskPct] = usePersistedState('mbtb_bt_risk', 1.5)
   const [loading, setLoading] = useState(false)
+  const [optimizing, setOptimizing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [data, setData] = usePersistedState<BacktestResponse | null>('mbtb_bt_last_result', null)
+  const [optResults, setOptResults] = useState<OptimizeResultRow[]>([])
 
   const t = (ar: string, en: string) => (lang === 'ar' ? ar : en)
+  const isTerminal = theme === 'terminal'
+  const cardCls = isTerminal
+    ? 'rounded border border-[#2f3337] bg-[#141719]'
+    : 'rounded-xl border border-[#232b3e] bg-[#111622]'
 
-  const run = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const runWithParams = async (customParams?: Record<string, number>) => {
     setLoading(true)
     setError(null)
     try {
@@ -36,12 +43,39 @@ export const BacktestPanel: React.FC<Props> = ({ strategies, lang }) => {
         limit,
         initial_capital: capital,
         risk_per_trade_pct: riskPct,
+        params: customParams,
       })
       setData(res)
     } catch (err) {
       setError(formatUserError(err, lang))
     } finally {
       setLoading(false)
+    }
+  }
+
+  const run = async (e: React.FormEvent) => {
+    e.preventDefault()
+    await runWithParams()
+  }
+
+  const runOptimize = async () => {
+    setOptimizing(true)
+    setError(null)
+    try {
+      const res = await api.optimizeBacktest({
+        broker_id: brokerId,
+        strategy_id: strategyId,
+        symbol,
+        interval,
+        limit,
+        initial_capital: capital,
+        risk_per_trade_pct: riskPct,
+      })
+      setOptResults(res.top_results)
+    } catch (err) {
+      setError(formatUserError(err, lang))
+    } finally {
+      setOptimizing(false)
     }
   }
 
@@ -65,7 +99,7 @@ export const BacktestPanel: React.FC<Props> = ({ strategies, lang }) => {
     <div className="space-y-6">
       <form
         onSubmit={run}
-        className="grid grid-cols-2 gap-3 rounded-xl border border-[#232b3e] bg-[#111622] p-5 md:grid-cols-6"
+        className={`grid grid-cols-2 gap-3 p-5 md:grid-cols-6 ${cardCls}`}
       >
         <div>
           <label className="text-xs text-slate-400">{t('الاستراتيجية', 'Strategy')}</label>
@@ -154,17 +188,91 @@ export const BacktestPanel: React.FC<Props> = ({ strategies, lang }) => {
           </div>
         </div>
 
-        <div className="flex items-end">
+        <div className="flex items-end gap-1.5">
           <button
             type="submit"
             disabled={loading}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-500 py-2 text-xs font-bold text-slate-950 transition hover:bg-emerald-400"
+            className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition ${
+              isTerminal
+                ? 'bg-[#ffbd59] text-[#151515] hover:bg-[#ffca75]'
+                : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+            }`}
           >
             <Play className="h-3.5 w-3.5" />
-            {loading ? t('جاري الاختبار...', 'Running...') : t('تشغيل الاختبار', 'Run Backtest')}
+            {loading ? '...' : t('اختبار', 'Run')}
+          </button>
+          <button
+            type="button"
+            disabled={optimizing}
+            onClick={() => void runOptimize()}
+            className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#2a344d] bg-[#171d2c] px-2.5 py-2 text-xs font-medium text-amber-300 hover:border-amber-400/50"
+            title={t('تحسين المعاملات تلقائياً (Grid Search)', 'Auto-optimize parameters (Grid Search)')}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            {optimizing ? '...' : t('تحسين', 'Opt')}
           </button>
         </div>
       </form>
+
+      {optResults.length > 0 && (
+        <div className={`p-5 ${cardCls}`}>
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-white">
+              {t('أفضل معاملات الاستراتيجية (Parameter Grid Search)', 'Top Strategy Parameter Sets (Grid Search)')}
+            </h3>
+            <button onClick={() => setOptResults([])} className="text-xs text-slate-400 hover:text-white">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full text-xs tabular-nums">
+              <thead className="border-b border-white/10 text-slate-400">
+                <tr>
+                  <th className="py-2 text-start">{t('المعاملات', 'Parameters')}</th>
+                  <th className="py-2 text-end">{t('العائد %', 'Return %')}</th>
+                  <th className="py-2 text-end">Sharpe</th>
+                  <th className="py-2 text-end">{t('النجاح %', 'Win %')}</th>
+                  <th className="py-2 text-end">Max DD</th>
+                  <th className="py-2 text-end">{t('الصفقات', 'Trades')}</th>
+                  <th className="py-2 text-end"></th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5 font-mono">
+                {optResults.map((row, i) => (
+                  <tr key={i}>
+                    <td className="py-2 text-[11px] text-slate-300">
+                      {Object.entries(row.params)
+                        .map(([k, v]) => `${k}=${v}`)
+                        .join(', ')}
+                    </td>
+                    <td
+                      dir="ltr"
+                      className={`py-2 text-end font-semibold ${
+                        row.return_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                      }`}
+                    >
+                      {row.return_pct >= 0 ? '+' : ''}
+                      {row.return_pct}%
+                    </td>
+                    <td className="py-2 text-end text-slate-200">{row.sharpe_ratio}</td>
+                    <td className="py-2 text-end text-slate-200">{row.win_rate_pct}%</td>
+                    <td className="py-2 text-end text-amber-300">{row.max_drawdown_pct}%</td>
+                    <td className="py-2 text-end text-slate-200">{row.total_trades}</td>
+                    <td className="py-2 text-end">
+                      <button
+                        onClick={() => void runWithParams(row.params)}
+                        className="rounded bg-emerald-500/15 px-2 py-1 font-sans text-[11px] text-emerald-300 hover:bg-emerald-500/25"
+                      >
+                        {t('تطبيق', 'Apply')}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {error && (
         <div className="flex items-start justify-between gap-3 rounded-lg border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs leading-relaxed text-rose-100">
@@ -211,20 +319,20 @@ export const BacktestPanel: React.FC<Props> = ({ strategies, lang }) => {
               { label: t('إجمالي العمولات', 'Total Fees'), value: `$${data.result.total_fees}`, tone: 'text-slate-200' },
               { label: t('عدد الصفقات', 'Trades'), value: String(data.result.total_trades), tone: 'text-slate-200' },
             ].map((kpi) => (
-              <div key={kpi.label} className="rounded-xl border border-[#232b3e] bg-[#111622] p-4 tabular-nums">
+              <div key={kpi.label} className={`p-4 tabular-nums ${cardCls}`}>
                 <div className="text-[11px] text-slate-400">{kpi.label}</div>
-                <div className={`mt-1 font-mono text-lg font-semibold ${kpi.tone}`}>{kpi.value}</div>
+                <div dir="ltr" className={`mt-1 font-mono text-lg font-semibold ${kpi.tone}`}>{kpi.value}</div>
               </div>
             ))}
           </div>
 
           {/* Equity Curve */}
-          <div className="rounded-xl border border-[#232b3e] bg-[#111622] p-5">
+          <div className={`p-5 ${cardCls}`}>
             <h3 className="text-sm font-semibold text-white">
               {t('منحنى نمو رأس المال (Equity Curve)', 'Equity Curve')}
             </h3>
-            <div className="mt-3 h-44 w-full">
-              <svg viewBox="0 0 640 170" className="h-full w-full">
+            <div className="mt-3 h-44 w-full" dir="ltr">
+              <svg direction="ltr" viewBox="0 0 640 170" className="h-full w-full">
                 <path
                   d={eqPath}
                   fill="none"
@@ -236,7 +344,7 @@ export const BacktestPanel: React.FC<Props> = ({ strategies, lang }) => {
           </div>
 
           {/* Multi-Broker Comparison Table */}
-          <div className="rounded-xl border border-[#232b3e] bg-[#111622] p-5">
+          <div className={`p-5 ${cardCls}`}>
             <h3 className="text-sm font-semibold text-white">
               {t('مقارنة نفس الاستراتيجية على المنصات الثلاث (بعد التكاليف)', 'Multi-Broker Execution Comparison (Net of Costs)')}
             </h3>

@@ -109,4 +109,73 @@ async def test_exness_paper_mode_supports_forex_and_shorting() -> None:
 def test_broker_registry_lists_all_platforms() -> None:
     registry = BrokerRegistry()
     ids = {b.id for b in registry.list_infos()}
-    assert {"binance", "exness", "capital", "paper"}.issubset(ids)
+    assert {"binance", "binance_futures", "exness", "capital", "paper"}.issubset(ids)
+
+
+@pytest.mark.asyncio
+async def test_paper_auto_sl_tp_and_trailing_stop() -> None:
+    broker = PaperBroker(initial_balance=10000.0, commission_rate=0.0, slippage_bps=0.0, use_live_prices=False)
+    await broker.connect()
+
+    # Open BUY with TP=110 and 2% trailing stop
+    await broker.place_order(
+        OrderRequest(
+            symbol="SOLUSDT",
+            side=OrderSide.BUY,
+            order_type=OrderType.MARKET,
+            quantity=10.0,
+            price=100.0,
+            stop_loss=95.0,
+            take_profit=115.0,
+            trailing_stop_pct=2.0,
+        )
+    )
+    # Price rallies to 110 -> trailing stop ratchets up to 107.8
+    assert await broker.check_sl_tp({"SOLUSDT": 110.0}) == []
+    pos = (await broker.get_positions())[0]
+    assert pos.stop_loss == pytest.approx(107.8, rel=1e-4)
+
+    # Price pulls back to 107.5 -> trailing stop triggers auto-close!
+    closed = await broker.check_sl_tp({"SOLUSDT": 107.5})
+    assert len(closed) == 1
+    assert closed[0].raw["exit_reason"] == "stop"
+    assert closed[0].raw["realized_pnl"] == pytest.approx(75.0, rel=1e-4)
+    assert len(await broker.get_positions()) == 0
+    await broker.disconnect()
+
+
+def test_binance_exchange_info_and_futures_prefixes() -> None:
+    from app.brokers.binance.futures import BinanceFuturesBroker
+
+    sample_exchange_info = {
+        "symbols": [
+            {
+                "symbol": "SOLUSDT",
+                "filters": [
+                    {"filterType": "LOT_SIZE", "minQty": "0.01", "maxQty": "9000", "stepSize": "0.01"},
+                    {"filterType": "PRICE_FILTER", "tickSize": "0.01"},
+                    {"filterType": "NOTIONAL", "minNotional": "5.0"},
+                ],
+            }
+        ]
+    }
+    rules = BinanceSpotBroker.parse_exchange_info_rules("SOLUSDT", sample_exchange_info)
+    assert rules.step_size == 0.01
+    assert rules.min_qty == 0.01
+    assert rules.min_notional == 5.0
+
+    fut = BinanceFuturesBroker(mode=BrokerMode.TESTNET)
+    assert fut.API_PREFIX == "/fapi/v1"
+    assert fut.ACCOUNT_PREFIX == "/fapi/v2"
+    assert "testnet.binancefuture.com" in fut.base_url
+
+
+def test_capital_iso_timestamp_and_exness_client_refresh() -> None:
+    ts_ms = CapitalApiBroker.parse_snapshot_ts("2026-12-28T10:00:00")
+    assert ts_ms > 1_700_000_000_000
+
+    exness = ExnessApiBroker(mode=BrokerMode.DEMO, api_key="old_key")
+    exness._http = object()  # type: ignore[assignment]
+    exness.configure(api_key="new_key")
+    assert exness._http is None
+    assert exness.api_key == "new_key"

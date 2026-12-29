@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import time
 from typing import Any, Optional
 
@@ -181,6 +182,23 @@ class CapitalApiBroker(BaseBroker):
             Market(symbol="US500", base_asset="SPX", quote_asset="USD", asset_class="index", price_precision=2, quantity_precision=2, supports_short=True, tradable_24_7=False),
         ]
 
+    @staticmethod
+    def parse_snapshot_ts(value: Any, fallback_idx: int = 0) -> int:
+        if isinstance(value, (int, float)):
+            return int(value)
+        if isinstance(value, str):
+            text = value.strip()
+            if text.isdigit():
+                return int(text)
+            try:
+                dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                return int(dt.timestamp() * 1000)
+            except ValueError:
+                pass
+        return fallback_idx
+
     async def get_candles(
         self,
         symbol: str,
@@ -203,7 +221,7 @@ class CapitalApiBroker(BaseBroker):
         for idx, p in enumerate(resp.json().get("prices", [])):
             candles.append(
                 Candle(
-                    timestamp=int(p.get("snapshotTimeUTC", idx)),
+                    timestamp=self.parse_snapshot_ts(p.get("snapshotTimeUTC"), idx),
                     open=float(p["openPrice"]["mid"]),
                     high=float(p["highPrice"]["mid"]),
                     low=float(p["lowPrice"]["mid"]),

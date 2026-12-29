@@ -2,15 +2,21 @@ import React, { useState } from 'react'
 import { AlertCircle, Check, Copy, KeyRound, Plug, PlugZap, ShieldCheck, X } from 'lucide-react'
 import { BrokerInfo, api } from '../api/client'
 import { formatUserError } from '../utils/errors'
+import { DeskTheme } from './CommandCenter'
 
 interface Props {
   brokers: BrokerInfo[]
   configExport: Record<string, unknown>
   onRefresh: () => Promise<void>
   lang: 'ar' | 'en'
+  theme: DeskTheme
 }
 
-export const BrokerCards: React.FC<Props> = ({ brokers, configExport, onRefresh, lang }) => {
+export const BrokerCards: React.FC<Props> = ({ brokers, configExport, onRefresh, lang, theme }) => {
+  const isTerminal = theme === 'terminal'
+  const cardCls = isTerminal
+    ? 'rounded border border-[#2f3337] bg-[#141719]'
+    : 'rounded-xl border border-[#232b3e] bg-[#111622]'
   const [busyId, setBusyId] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const [editing, setEditing] = useState<BrokerInfo | null>(null)
@@ -78,7 +84,9 @@ export const BrokerCards: React.FC<Props> = ({ brokers, configExport, onRefresh,
     setTimeout(() => setCopied(false), 2000)
   }
 
-  const visibleBrokers = brokers.filter((b) => ['binance', 'exness', 'capital', 'paper'].includes(b.id))
+  const visibleBrokers = brokers.filter((b) =>
+    ['binance', 'binance_futures', 'exness', 'capital', 'paper'].includes(b.id)
+  )
 
   return (
     <div className="space-y-6">
@@ -131,7 +139,7 @@ export const BrokerCards: React.FC<Props> = ({ brokers, configExport, onRefresh,
           return (
             <div
               key={broker.id}
-              className="flex flex-col justify-between rounded-xl border border-[#232b3e] bg-[#111622] p-5 transition hover:border-[#323e59]"
+              className={`flex flex-col justify-between p-5 transition hover:border-[#3c4559] ${cardCls}`}
             >
               <div>
                 <div className="flex items-start justify-between gap-3">
@@ -227,6 +235,8 @@ export const BrokerCards: React.FC<Props> = ({ brokers, configExport, onRefresh,
                   className={`flex flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition ${
                     broker.connected
                       ? 'border border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20'
+                      : isTerminal
+                      ? 'bg-[#ffbd59] font-bold text-[#151515] hover:bg-[#ffca75]'
                       : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
                   }`}
                 >

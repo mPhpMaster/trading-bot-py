@@ -72,6 +72,9 @@ class BinanceWebSocket:
 
         task = asyncio.create_task(_runner())
         self._tasks.append(task)
+        task.add_done_callback(
+            lambda t: self._tasks.remove(t) if t in self._tasks else None
+        )
         return task
 
     async def close_all(self) -> None:

@@ -10,7 +10,7 @@ from app.analytics.service import build_command_center_overview
 from app.backtesting.engine import BacktestEngine
 from app.models import OrderRequest
 from app.risk.manager import RiskConfig, estimate_trading_costs
-from app.strategies.registry import get_strategy, list_strategies
+from app.strategies.registry import DEFAULT_OPTIMIZATION_GRIDS, get_strategy, list_strategies
 
 router = APIRouter(prefix="/api", tags=["trading-bot"])
 
@@ -51,7 +51,46 @@ class BotStartRequest(BaseModel):
     symbol: str = "BTCUSDT"
     interval: str = "15m"
     poll_seconds: float = Field(default=15.0, ge=3.0, le=3600.0)
+    cooldown_seconds: float = Field(default=30.0, ge=0.0, le=86400.0)
+    trailing_stop_pct: Optional[float] = Field(default=None, gt=0.0, le=50.0)
+    order_type: str = "MARKET"
+    post_only: bool = False
     params: dict[str, Any] = Field(default_factory=dict)
+
+
+class BotStopRequest(BaseModel):
+    sleeve_id: Optional[str] = None
+
+
+class RiskSettingsRequest(BaseModel):
+    risk_per_trade_pct: Optional[float] = Field(default=None, gt=0.05, le=25.0)
+    max_position_pct: Optional[float] = Field(default=None, gt=1.0, le=100.0)
+    max_open_positions: Optional[int] = Field(default=None, ge=1, le=50)
+    max_daily_drawdown_pct: Optional[float] = Field(default=None, gt=0.1, le=50.0)
+
+
+class NotificationSettingsRequest(BaseModel):
+    enabled: Optional[bool] = None
+    telegram_bot_token: Optional[str] = None
+    telegram_chat_id: Optional[str] = None
+    discord_webhook_url: Optional[str] = None
+    notify_on_order: Optional[bool] = None
+    notify_on_sl_tp: Optional[bool] = None
+    notify_on_risk_lock: Optional[bool] = None
+
+
+class ResetPaperRequest(BaseModel):
+    initial_balance: float = Field(default=10000.0, gt=0)
+
+
+class BacktestOptimizeRequest(BaseModel):
+    broker_id: str = "binance"
+    strategy_id: str = "ema_crossover"
+    symbol: str = "BTCUSDT"
+    interval: str = "1h"
+    limit: int = Field(default=250, ge=60, le=1000)
+    initial_capital: float = Field(default=10000.0, gt=0)
+    risk_per_trade_pct: float = Field(default=1.5, gt=0.1, le=20.0)
 
 
 def _clean_err(exc: Exception) -> str:
@@ -218,9 +257,30 @@ async def close_position(
     return {"order": order.model_dump(mode="json")}
 
 
+@router.post("/brokers/{broker_id}/reset-paper")
+async def reset_paper_account(
+    broker_id: str,
+    payload: ResetPaperRequest,
+    request: Request,
+) -> dict[str, Any]:
+    registry = request.app.state.registry
+    store = request.app.state.store
+    try:
+        state = registry.reset_paper(broker_id, store=store, initial_balance=payload.initial_balance)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=_clean_err(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=_clean_err(exc)) from exc
+    return {"reset": True, "state": state}
+
+
 @router.get("/orders")
-async def list_orders(request: Request, limit: int = 50) -> dict[str, Any]:
-    return {"orders": request.app.state.store.list_orders(limit=limit)}
+async def list_orders(
+    request: Request,
+    limit: int = 50,
+    broker_id: Optional[str] = None,
+) -> dict[str, Any]:
+    return {"orders": request.app.state.store.list_orders(limit=limit, broker=broker_id)}
 
 
 @router.get("/strategies")
@@ -306,6 +366,42 @@ async def backtest_history(request: Request, limit: int = 20) -> dict[str, Any]:
     return {"runs": request.app.state.store.list_backtest_runs(limit=limit)}
 
 
+@router.post("/backtest/optimize")
+async def optimize_backtest(payload: BacktestOptimizeRequest, request: Request) -> dict[str, Any]:
+    registry = request.app.state.registry
+    try:
+        broker = registry.get(payload.broker_id)
+        grid = DEFAULT_OPTIMIZATION_GRIDS.get(payload.strategy_id)
+        if not grid:
+            raise KeyError(f"No optimization grid defined for strategy '{payload.strategy_id}'.")
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=_clean_err(exc)) from exc
+
+    candles = await broker.get_candles(symbol=payload.symbol, interval=payload.interval, limit=payload.limit)
+    if len(candles) < 60:
+        raise HTTPException(status_code=400, detail="Insufficient candles returned for optimization.")
+
+    rules = await broker.get_trading_rules(payload.symbol)
+    engine = BacktestEngine(RiskConfig(risk_per_trade_pct=payload.risk_per_trade_pct))
+    ranked = engine.optimize(
+        broker_id=payload.broker_id,
+        strategy_factory=lambda p: get_strategy(payload.strategy_id, params=p),
+        param_grid=grid,
+        symbol=payload.symbol,
+        interval=payload.interval,
+        candles=candles,
+        rules=rules,
+        initial_capital=payload.initial_capital,
+    )
+    return {
+        "strategy_id": payload.strategy_id,
+        "symbol": payload.symbol.upper(),
+        "interval": payload.interval,
+        "tested": len(ranked),
+        "top_results": ranked[:8],
+    }
+
+
 @router.post("/cost-calculator")
 async def cost_calculator(payload: CostCalculatorRequest) -> dict[str, Any]:
     custom = estimate_trading_costs(
@@ -338,11 +434,15 @@ async def bot_start(payload: BotStartRequest, request: Request) -> dict[str, Any
             interval=payload.interval,
             poll_seconds=payload.poll_seconds,
             params=payload.params,
+            cooldown_seconds=payload.cooldown_seconds,
+            trailing_stop_pct=payload.trailing_stop_pct,
+            order_type=payload.order_type,
+            post_only=payload.post_only,
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=_clean_err(exc)) from exc
     except (ValueError, PermissionError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=_clean_err(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"تعذر تشغيل البوت: {exc}") from exc
 
@@ -356,18 +456,73 @@ async def bot_step(payload: BotStartRequest, request: Request) -> dict[str, Any]
             symbol=payload.symbol,
             interval=payload.interval,
             params=payload.params,
+            cooldown_seconds=payload.cooldown_seconds,
+            trailing_stop_pct=payload.trailing_stop_pct,
+            order_type=payload.order_type,
+            post_only=payload.post_only,
+            enforce_dedupe=False,
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=_clean_err(exc)) from exc
     except (ValueError, PermissionError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=_clean_err(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"تعذر فحص الإشارة: {exc}") from exc
 
 
 @router.post("/bot/stop")
-async def bot_stop(request: Request) -> dict[str, Any]:
-    return await request.app.state.execution.stop()
+async def bot_stop(
+    request: Request,
+    payload: Optional[BotStopRequest] = None,
+) -> dict[str, Any]:
+    sleeve_id = payload.sleeve_id if payload else None
+    return await request.app.state.execution.stop(sleeve_id=sleeve_id)
+
+
+@router.get("/bot/sleeves")
+async def bot_sleeves(request: Request) -> dict[str, Any]:
+    return {"sleeves": request.app.state.execution.status["sleeves"]}
+
+
+@router.get("/settings/risk")
+async def get_risk_settings(request: Request) -> dict[str, Any]:
+    return {"risk": request.app.state.execution.get_risk_config()}
+
+
+@router.put("/settings/risk")
+async def update_risk_settings(payload: RiskSettingsRequest, request: Request) -> dict[str, Any]:
+    updated = request.app.state.execution.update_risk_config(payload.model_dump(exclude_none=True))
+    return {"risk": updated}
+
+
+@router.get("/settings/notifications")
+async def get_notification_settings(request: Request) -> dict[str, Any]:
+    return {"notifications": request.app.state.notifier.get_public_config()}
+
+
+@router.put("/settings/notifications")
+async def update_notification_settings(
+    payload: NotificationSettingsRequest,
+    request: Request,
+) -> dict[str, Any]:
+    updated = request.app.state.notifier.update_config(payload.model_dump(exclude_none=True))
+    return {"notifications": updated}
+
+
+@router.post("/notifications/test")
+async def test_notification(request: Request) -> dict[str, Any]:
+    res = await request.app.state.notifier.send(
+        title="Multi-Broker Trading Bot · Test Alert",
+        message="Alerts are connected and working properly.",
+        event_type="order",
+        force=True,
+    )
+    if not res.get("sent"):
+        raise HTTPException(
+            status_code=400,
+            detail=res.get("reason") or "Failed to send test alert. Check webhook/bot token.",
+        )
+    return res
 
 
 @router.post("/bot/emergency-stop")

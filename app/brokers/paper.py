@@ -310,6 +310,9 @@ class PaperBroker(BaseBroker):
             unrealized_pnl=0.0,
             stop_loss=order.stop_loss,
             take_profit=order.take_profit,
+            trailing_stop_pct=order.trailing_stop_pct,
+            highest_price=fill_price,
+            lowest_price=fill_price,
             opened_at=datetime.now(timezone.utc),
         )
 
@@ -338,13 +341,18 @@ class PaperBroker(BaseBroker):
             return True
         return False
 
-    async def close_position(self, position_id: str) -> Order:
+    async def close_position(
+        self,
+        position_id: str,
+        override_price: Optional[float] = None,
+        forced_reason: Optional[str] = None,
+    ) -> Order:
         pos = self._positions.pop(position_id, None)
         if pos is None:
             raise KeyError(f"Position {position_id} not found")
 
         close_side = OrderSide.SELL if pos.side == OrderSide.BUY else OrderSide.BUY
-        market_price = await self._fetch_live_price(pos.symbol)
+        market_price = override_price if override_price is not None else await self._fetch_live_price(pos.symbol)
         slippage_mult = 1.0 - (self.slippage_bps / 10_000.0) if close_side == OrderSide.SELL else 1.0 + (self.slippage_bps / 10_000.0)
         exit_price = round(market_price * slippage_mult, 6)
 
@@ -353,24 +361,23 @@ class PaperBroker(BaseBroker):
         exit_notional = exit_price * pos.quantity
         commission = round(exit_notional * self.commission_rate, 6)
 
-        # Classify how the trade ended (target / stop / early)
-        exit_reason = "early"
-        if pos.take_profit is not None:
-            if (pos.side == OrderSide.BUY and exit_price >= pos.take_profit) or (
-                pos.side == OrderSide.SELL and exit_price <= pos.take_profit
-            ):
-                exit_reason = "target"
-        if pos.stop_loss is not None:
-            if (pos.side == OrderSide.BUY and exit_price <= pos.stop_loss) or (
-                pos.side == OrderSide.SELL and exit_price >= pos.stop_loss
-            ):
-                exit_reason = "stop"
+        exit_reason = forced_reason or "early"
+        if forced_reason is None:
+            if pos.take_profit is not None:
+                if (pos.side == OrderSide.BUY and exit_price >= pos.take_profit) or (
+                    pos.side == OrderSide.SELL and exit_price <= pos.take_profit
+                ):
+                    exit_reason = "target"
+            if pos.stop_loss is not None:
+                if (pos.side == OrderSide.BUY and exit_price <= pos.stop_loss) or (
+                    pos.side == OrderSide.SELL and exit_price >= pos.stop_loss
+                ):
+                    exit_reason = "stop"
 
         hold_seconds = max(
             0.0, (datetime.now(timezone.utc) - pos.opened_at).total_seconds()
         )
 
-        # Return locked entry notional + realized pnl - exit commission
         self.cash_balance = round(
             self.cash_balance + (pos.entry_price * pos.quantity) + pnl - commission,
             6,
@@ -400,6 +407,59 @@ class PaperBroker(BaseBroker):
         self._orders[order_id] = order
         return order
 
+    async def check_sl_tp(self, prices: Optional[dict[str, float]] = None) -> list[Order]:
+        """Monitor open positions against SL, TP, and Trailing Stop and auto-close triggered ones."""
+        closed_orders: list[Order] = []
+        for pos_id in list(self._positions.keys()):
+            pos = self._positions.get(pos_id)
+            if pos is None:
+                continue
+            price = (
+                prices[pos.symbol.upper()]
+                if prices and pos.symbol.upper() in prices
+                else await self._fetch_live_price(pos.symbol)
+            )
+            pos.current_price = price
+
+            if pos.trailing_stop_pct is not None and pos.trailing_stop_pct > 0:
+                if pos.side == OrderSide.BUY:
+                    pos.highest_price = max(pos.highest_price or pos.entry_price, price)
+                    trail_sl = round(pos.highest_price * (1.0 - pos.trailing_stop_pct / 100.0), 6)
+                    if pos.stop_loss is None or trail_sl > pos.stop_loss:
+                        pos.stop_loss = trail_sl
+                else:
+                    pos.lowest_price = min(pos.lowest_price or pos.entry_price, price)
+                    trail_sl = round(pos.lowest_price * (1.0 + pos.trailing_stop_pct / 100.0), 6)
+                    if pos.stop_loss is None or trail_sl < pos.stop_loss:
+                        pos.stop_loss = trail_sl
+
+            trigger_reason: Optional[str] = None
+            trigger_price: Optional[float] = None
+            if pos.side == OrderSide.BUY:
+                if pos.stop_loss is not None and price <= pos.stop_loss:
+                    trigger_reason = "stop"
+                    trigger_price = price
+                elif pos.take_profit is not None and price >= pos.take_profit:
+                    trigger_reason = "target"
+                    trigger_price = price
+            else:
+                if pos.stop_loss is not None and price >= pos.stop_loss:
+                    trigger_reason = "stop"
+                    trigger_price = price
+                elif pos.take_profit is not None and price <= pos.take_profit:
+                    trigger_reason = "target"
+                    trigger_price = price
+
+            if trigger_reason is not None:
+                order = await self.close_position(
+                    pos_id,
+                    override_price=trigger_price,
+                    forced_reason=trigger_reason,
+                )
+                closed_orders.append(order)
+
+        return closed_orders
+
     async def subscribe_market(
         self,
         symbol: str,
@@ -426,6 +486,9 @@ class PaperBroker(BaseBroker):
 
         task = asyncio.create_task(_poll_loop())
         self._stream_tasks.append(task)
+        task.add_done_callback(
+            lambda t: self._stream_tasks.remove(t) if t in self._stream_tasks else None
+        )
         return task
 
     async def get_trading_rules(self, symbol: str) -> TradingRules:

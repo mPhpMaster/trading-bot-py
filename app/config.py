@@ -16,6 +16,10 @@ class Settings(BaseSettings):
     app_port: int = 8000
     database_path: str = "./data/trading_bot.db"
 
+    # Security & CORS
+    api_auth_token: str = ""
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000"
+
     # Paper trading defaults
     paper_initial_balance: float = 10000.0
     paper_default_commission_rate: float = 0.001  # 0.10%
@@ -38,6 +42,12 @@ class Settings(BaseSettings):
     capital_api_key: str = ""
     capital_identifier: str = ""
     capital_password: str = ""
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        if self.app_env == "development" and not self.cors_origins.strip():
+            return ["*"]
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
     @property
     def resolved_db_path(self) -> Path:

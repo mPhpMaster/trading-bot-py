@@ -59,9 +59,17 @@ class ExnessApiBroker(BaseBroker):
 
     def configure(self, **kwargs: Any) -> None:
         super().configure(**kwargs)
+        recreate_client = False
         for field in ("api_key", "api_secret", "account_id", "base_url"):
             if field in kwargs and kwargs[field] is not None:
-                setattr(self, field, str(kwargs[field]))
+                val = str(kwargs[field]).rstrip("/") if field == "base_url" else str(kwargs[field])
+                if getattr(self, field) != val:
+                    setattr(self, field, val)
+                    if field in ("api_key", "base_url"):
+                        recreate_client = True
+        if recreate_client and self._http is not None:
+            # Drop stale client so next request builds one with fresh Authorization/base_url
+            self._http = None
 
     async def _client(self) -> httpx.AsyncClient:
         if self._http is None:

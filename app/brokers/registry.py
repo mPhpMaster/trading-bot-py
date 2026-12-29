@@ -73,8 +73,18 @@ class BrokerRegistry:
             for broker_id, broker in self._brokers.items()
         }
 
+    def _iter_paper_engines(self) -> list[tuple[str, PaperBroker]]:
+        engines: list[tuple[str, PaperBroker]] = []
+        for b_id, broker in self._brokers.items():
+            if isinstance(broker, PaperBroker):
+                engines.append((b_id, broker))
+            else:
+                delegate = getattr(broker, "_paper_delegate", None)
+                if isinstance(delegate, PaperBroker):
+                    engines.append((f"{b_id}_paper", delegate))
+        return engines
+
     async def startup(self, store: Any = None) -> None:
-        # Restore saved broker modes & Paper account state if present in SQLite
         if store is not None:
             saved_modes = store.get_state("broker_modes", {})
             if isinstance(saved_modes, dict):
@@ -84,12 +94,13 @@ class BrokerRegistry:
                             self._brokers[b_id].configure(mode=mode_val)
                         except Exception:
                             pass
-            paper_state = store.get_state("paper_state")
-            paper_broker = self._brokers.get("paper")
-            if paper_state and isinstance(paper_broker, PaperBroker):
-                paper_broker.load_state(paper_state)
+            for state_key, engine in self._iter_paper_engines():
+                saved = store.get_state(f"paper_state:{state_key}")
+                if saved is None and state_key == "paper":
+                    saved = store.get_state("paper_state")
+                if saved:
+                    engine.load_state(saved)
 
-        # Connect Paper broker automatically on boot so paper trading & charts work immediately
         await self._brokers["paper"].connect()
 
     def persist_state(self, store: Any) -> None:
@@ -97,9 +108,36 @@ class BrokerRegistry:
             return
         modes = {b_id: b.mode.value for b_id, b in self._brokers.items()}
         store.set_state("broker_modes", modes)
-        paper_broker = self._brokers.get("paper")
-        if isinstance(paper_broker, PaperBroker):
-            store.set_state("paper_state", paper_broker.export_state())
+        for state_key, engine in self._iter_paper_engines():
+            store.set_state(f"paper_state:{state_key}", engine.export_state())
+
+    def reset_paper(self, broker_id: str, store: Any = None, initial_balance: float = 10000.0) -> dict[str, Any]:
+        broker = self.get(broker_id)
+        target = broker if isinstance(broker, PaperBroker) else getattr(broker, "_paper_delegate", None)
+        if not isinstance(target, PaperBroker):
+            raise ValueError(f"Broker '{broker_id}' does not have a paper simulation account.")
+        target.reset(initial_balance=initial_balance)
+        if store is not None:
+            store.clear_orders(broker=broker_id)
+            self.persist_state(store)
+        return target.export_state()
+
+    async def check_all_paper_sl_tp(self, store: Any = None) -> list[Any]:
+        """Run automatic SL / TP / Trailing Stop checks across all paper accounts."""
+        all_closed: list[Any] = []
+        for b_id, broker in self._brokers.items():
+            engine = broker if isinstance(broker, PaperBroker) else getattr(broker, "_paper_delegate", None)
+            if not isinstance(engine, PaperBroker) or not engine._positions:
+                continue
+            closed = await engine.check_sl_tp()
+            for order in closed:
+                order.broker = b_id
+                if store is not None:
+                    store.save_order(order.model_dump(mode="json"))
+                all_closed.append(order)
+        if all_closed and store is not None:
+            self.persist_state(store)
+        return all_closed
 
     async def shutdown(self) -> None:
         for broker in self._brokers.values():

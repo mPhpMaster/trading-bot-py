@@ -42,6 +42,7 @@ class BinanceSpotBroker(BaseBroker):
 
     LIVE_BASE_URL = "https://api.binance.com"
     TESTNET_BASE_URL = "https://testnet.binance.vision"
+    API_PREFIX = "/api/v3"
 
     def __init__(
         self,
@@ -54,6 +55,7 @@ class BinanceSpotBroker(BaseBroker):
         self.api_secret = api_secret
         self._http: Optional[httpx.AsyncClient] = None
         self._ws = BinanceWebSocket(testnet=(mode != BrokerMode.LIVE))
+        self._rules_cache: dict[str, TradingRules] = {}
         self._paper_delegate = PaperBroker(
             initial_balance=10000.0,
             commission_rate=0.001,
@@ -103,12 +105,12 @@ class BinanceSpotBroker(BaseBroker):
             return True
 
         try:
-            resp = await client.get(f"{self.base_url}/api/v3/ping")
+            resp = await client.get(f"{self.base_url}{self.API_PREFIX}/ping")
             resp.raise_for_status()
             if self.has_credentials:
                 query = self._sign_params({})
                 acct = await client.get(
-                    f"{self.base_url}/api/v3/account?{query}",
+                    f"{self.base_url}{self.API_PREFIX}/account?{query}",
                     headers={"X-MBX-APIKEY": self.api_key},
                 )
                 acct.raise_for_status()
@@ -203,7 +205,7 @@ class BinanceSpotBroker(BaseBroker):
         client = await self._client()
         try:
             resp = await client.get(
-                f"{self.base_url}/api/v3/klines",
+                f"{self.base_url}{self.API_PREFIX}/klines",
                 params={"symbol": symbol.upper(), "interval": interval, "limit": min(limit, 1000)},
             )
             resp.raise_for_status()
@@ -283,13 +285,16 @@ class BinanceSpotBroker(BaseBroker):
         if order.order_type == OrderType.LIMIT:
             if order.price is None:
                 raise ValueError("Limit orders require a price")
-            params["timeInForce"] = "GTC"
+            if order.post_only:
+                params["type"] = "LIMIT_MAKER"
+            else:
+                params["timeInForce"] = "GTC"
             params["price"] = str(order.price)
 
         client = await self._client()
         query = self._sign_params(params)
         resp = await client.post(
-            f"{self.base_url}/api/v3/order?{query}",
+            f"{self.base_url}{self.API_PREFIX}/order?{query}",
             headers={"X-MBX-APIKEY": self.api_key},
         )
         resp.raise_for_status()
@@ -358,11 +363,61 @@ class BinanceSpotBroker(BaseBroker):
         callback: MarketCallback,
         interval: str = "1m",
     ) -> Any:
+        if self.mode == BrokerMode.PAPER:
+            return await self._paper_delegate.subscribe_market(symbol, callback, interval=interval)
         return await self._ws.subscribe_kline(symbol=symbol, interval=interval, callback=callback)
 
-    async def get_trading_rules(self, symbol: str) -> TradingRules:
+    @staticmethod
+    def parse_exchange_info_rules(symbol: str, payload: dict[str, Any], supports_short: bool = False) -> TradingRules:
+        sym_upper = symbol.upper()
+        symbols = payload.get("symbols", [])
+        target = next((s for s in symbols if str(s.get("symbol", "")).upper() == sym_upper), None)
+        if target is None:
+            return TradingRules(
+                symbol=sym_upper,
+                maker_fee=0.001,
+                taker_fee=0.001,
+                typical_spread_bps=1.5,
+                supports_short=supports_short,
+            )
+
+        min_qty = 0.0001
+        max_qty = 100_000.0
+        step_size = 0.0001
+        tick_size = 0.01
+        min_notional = 10.0
+
+        for flt in target.get("filters", []):
+            ftype = flt.get("filterType")
+            if ftype == "LOT_SIZE":
+                min_qty = float(flt.get("minQty", min_qty))
+                max_qty = float(flt.get("maxQty", max_qty))
+                step_size = float(flt.get("stepSize", step_size))
+            elif ftype == "PRICE_FILTER":
+                tick_size = float(flt.get("tickSize", tick_size))
+            elif ftype in {"NOTIONAL", "MIN_NOTIONAL"}:
+                min_notional = float(flt.get("minNotional") or flt.get("notional") or min_notional)
+
         return TradingRules(
-            symbol=symbol.upper(),
+            symbol=sym_upper,
+            min_qty=min_qty,
+            max_qty=max_qty,
+            step_size=step_size,
+            tick_size=tick_size,
+            min_notional=min_notional,
+            maker_fee=0.001,
+            taker_fee=0.001,
+            typical_spread_bps=1.5,
+            supports_short=supports_short,
+            max_leverage=1.0,
+        )
+
+    async def get_trading_rules(self, symbol: str) -> TradingRules:
+        sym = symbol.upper()
+        if sym in self._rules_cache:
+            return self._rules_cache[sym]
+        default_rules = TradingRules(
+            symbol=sym,
             min_qty=0.0001,
             max_qty=100_000.0,
             step_size=0.0001,
@@ -374,6 +429,23 @@ class BinanceSpotBroker(BaseBroker):
             supports_short=False,
             max_leverage=1.0,
         )
+        # Only query Binance exchangeInfo for Binance-quoted crypto symbols
+        if sym.endswith(("USDT", "USDC", "BUSD", "BTC", "ETH")):
+            try:
+                client = await self._client()
+                resp = await client.get(
+                    f"{self.base_url}{self.API_PREFIX}/exchangeInfo",
+                    params={"symbol": sym},
+                    timeout=3.0,
+                )
+                if resp.status_code == 200:
+                    rules = self.parse_exchange_info_rules(sym, resp.json(), supports_short=False)
+                    self._rules_cache[sym] = rules
+                    return rules
+            except Exception:
+                pass
+        self._rules_cache[sym] = default_rules
+        return default_rules
 
     def get_info(self) -> BrokerInfo:
         return BrokerInfo(

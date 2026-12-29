@@ -122,3 +122,58 @@ def test_api_brokers_backtest_and_paper_order_flow(tmp_path: Path) -> None:
         assert len(acct["positions"]) >= 1
         brokers = {b["id"]: b for b in client2.get("/api/brokers").json()["brokers"]}
         assert brokers["binance"]["active_mode"] == "paper"
+
+        # Risk settings persistence + Backtest optimizer + Multi-symbol sleeves + Paper Reset
+        r_upd = client2.put(
+            "/api/settings/risk",
+            json={"risk_per_trade_pct": 2.0, "max_open_positions": 8, "max_daily_drawdown_pct": 4.0},
+        )
+        assert r_upd.status_code == 200
+        assert r_upd.json()["risk"]["risk_per_trade_pct"] == 2.0
+
+        opt = client2.post(
+            "/api/backtest/optimize",
+            json={
+                "broker_id": "exness",
+                "strategy_id": "bollinger_breakout",
+                "symbol": "XAUUSD",
+                "interval": "1h",
+                "limit": 120,
+            },
+        )
+        assert opt.status_code == 200
+        assert len(opt.json()["top_results"]) > 0
+
+        # Start 2 parallel sleeves and verify both run simultaneously
+        s1 = client2.post("/api/bot/start", json={"broker_id": "paper", "strategy_id": "ema_crossover", "symbol": "XAUUSD", "interval": "1h"})
+        s2 = client2.post("/api/bot/start", json={"broker_id": "paper", "strategy_id": "trend_pullback", "symbol": "EURUSD", "interval": "1h"})
+        assert s1.status_code == 200 and s2.status_code == 200
+        assert s2.json()["active_count"] == 2
+
+        # Stop only XAUUSD sleeve; EURUSD remains running
+        stop_one = client2.post("/api/bot/stop", json={"sleeve_id": "paper:XAUUSD"})
+        assert stop_one.status_code == 200
+        assert stop_one.json()["active_count"] == 1
+        client2.post("/api/bot/emergency-stop")
+
+        # Reset Paper account
+        rst = client2.post("/api/brokers/paper/reset-paper", json={"initial_balance": 10000.0})
+        assert rst.status_code == 200
+        assert len(client2.get("/api/brokers/paper/account").json()["positions"]) == 0
+
+
+def test_optional_api_auth_token_guard(tmp_path: Path) -> None:
+    settings = Settings(database_path=str(tmp_path / "auth_bot.db"), api_auth_token="secret-xyz")
+    with TestClient(create_app(settings)) as client:
+        # Read endpoints stay accessible
+        assert client.get("/api/health").status_code == 200
+        # Write endpoint without token is rejected with 401
+        unauth = client.put("/api/settings/risk", json={"risk_per_trade_pct": 1.5})
+        assert unauth.status_code == 401
+        # Write endpoint with Bearer token succeeds
+        auth = client.put(
+            "/api/settings/risk",
+            json={"risk_per_trade_pct": 1.5},
+            headers={"Authorization": "Bearer secret-xyz"},
+        )
+        assert auth.status_code == 200

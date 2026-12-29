@@ -1,12 +1,18 @@
 import React, { useMemo } from 'react'
 import { Calculator } from 'lucide-react'
 import { usePersistedState } from '../utils/usePersistedState'
+import { DeskTheme } from './CommandCenter'
 
 interface Props {
   lang: 'ar' | 'en'
+  theme: DeskTheme
 }
 
-export const CostCalculator: React.FC<Props> = ({ lang }) => {
+export const CostCalculator: React.FC<Props> = ({ lang, theme }) => {
+  const isTerminal = theme === 'terminal'
+  const cardCls = isTerminal
+    ? 'rounded border border-[#2f3337] bg-[#141719]'
+    : 'rounded-xl border border-[#232b3e] bg-[#111622]'
   const [tradeValue, setTradeValue] = usePersistedState('mbtb_calc_value', 1000)
   const [commissionPct, setCommissionPct] = usePersistedState('mbtb_calc_comm', 0.1)
   const [tradesPerDay, setTradesPerDay] = usePersistedState('mbtb_calc_trades', 5)
@@ -34,7 +40,7 @@ export const CostCalculator: React.FC<Props> = ({ lang }) => {
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        <div className="rounded-xl border border-[#232b3e] bg-[#111622] p-5">
+        <div className={`p-5 ${cardCls}`}>
           <div className="flex items-center gap-2">
             <Calculator className="h-4 w-4 text-emerald-400" />
             <h3 className="text-base font-semibold text-white">
@@ -126,14 +132,14 @@ export const CostCalculator: React.FC<Props> = ({ lang }) => {
 
         <div className="flex flex-col justify-between space-y-4">
           <div className="grid grid-cols-2 gap-4">
-            <div className="rounded-xl border border-[#232b3e] bg-[#111622] p-5 tabular-nums">
+            <div className={`p-5 tabular-nums ${cardCls}`}>
               <div className="text-xs text-slate-400">{t('تكلفة يومية تقديرية', 'Estimated Daily Cost')}</div>
               <div className="mt-2 font-mono text-2xl font-bold text-amber-300">${custom.daily.toFixed(2)}</div>
               <div className="mt-1 text-[11px] text-slate-500">
                 ${custom.perTrade.toFixed(2)} / {t('صفقة', 'round-trip')}
               </div>
             </div>
-            <div className="rounded-xl border border-[#232b3e] bg-[#111622] p-5 tabular-nums">
+            <div className={`p-5 tabular-nums ${cardCls}`}>
               <div className="text-xs text-slate-400">
                 {t(`تكلفة خلال ${days} يوم`, `Estimated ${days}-Day Cost`)}
               </div>
@@ -144,7 +150,7 @@ export const CostCalculator: React.FC<Props> = ({ lang }) => {
             </div>
           </div>
 
-          <div className="rounded-xl border border-[#232b3e] bg-[#111622] p-5">
+          <div className={`p-5 ${cardCls}`}>
             <h4 className="text-sm font-semibold text-white">
               {t('مقارنة فورية لتكلفة المنصات الثلاث', 'Instant 3-Broker Cost Comparison')}
             </h4>

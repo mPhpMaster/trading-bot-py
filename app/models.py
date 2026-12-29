@@ -106,6 +106,9 @@ class Position(BaseModel):
     unrealized_pnl: float = 0.0
     stop_loss: Optional[float] = None
     take_profit: Optional[float] = None
+    trailing_stop_pct: Optional[float] = None
+    highest_price: Optional[float] = None
+    lowest_price: Optional[float] = None
     opened_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
@@ -117,6 +120,8 @@ class OrderRequest(BaseModel):
     price: Optional[float] = None
     stop_loss: Optional[float] = None
     take_profit: Optional[float] = None
+    trailing_stop_pct: Optional[float] = Field(default=None, gt=0, le=50.0)
+    post_only: bool = False
     reduce_only: bool = False
 
 

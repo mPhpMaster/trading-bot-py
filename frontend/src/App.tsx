@@ -10,6 +10,7 @@ import {
   OctagonAlert,
   Palette,
   Radio,
+  SlidersHorizontal,
 } from 'lucide-react'
 import { BrokerInfo, CommandCenterOverview, StrategyInfo, api } from './api/client'
 import { CommandCenter, DeskTheme } from './components/CommandCenter'
@@ -17,6 +18,7 @@ import { BrokerCards } from './components/BrokerCards'
 import { TradingTerminal } from './components/TradingTerminal'
 import { BacktestPanel } from './components/BacktestPanel'
 import { CostCalculator } from './components/CostCalculator'
+import { SettingsModal } from './components/SettingsModal'
 import { AppTab, TutorialOverlay } from './components/TutorialOverlay'
 import { usePersistedState } from './utils/usePersistedState'
 
@@ -50,6 +52,7 @@ export default function App() {
   const [apiOnline, setApiOnline] = useState(true)
   const [clock, setClock] = useState<string>(() => new Date().toLocaleTimeString([], { hour12: false }))
   const [confirmStopOpen, setConfirmStopOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [showTutorial, setShowTutorial] = useState<boolean>(() => {
     return localStorage.getItem('mbtb_tutorial_seen') !== '1'
@@ -265,6 +268,17 @@ export default function App() {
             </div>
 
             <button
+              onClick={() => setSettingsOpen(true)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:text-white ${
+                isTerminal ? 'border-[#2f3337] bg-[#1b1f22] hover:border-[#ffbd59]' : 'border-[#2a344d] bg-[#111622] hover:border-slate-500'
+              }`}
+              title={t('إعدادات المخاطر والتنبيهات', 'Risk & Alert Settings')}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              {t('الإعدادات', 'Settings')}
+            </button>
+
+            <button
               onClick={() => setShowTutorial(true)}
               className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
                 isTerminal
@@ -315,6 +329,7 @@ export default function App() {
               >
                 <option value="paper">Paper Engine</option>
                 <option value="binance">Binance</option>
+                <option value="binance_futures">Binance Futures</option>
                 <option value="exness">Exness</option>
                 <option value="capital">Capital.com</option>
               </select>
@@ -422,12 +437,29 @@ export default function App() {
             configExport={configExport}
             onRefresh={refreshBrokers}
             lang={lang}
+            theme={theme}
           />
         )}
-        {tab === 'terminal' && <TradingTerminal strategies={strategies} lang={lang} />}
-        {tab === 'backtest' && <BacktestPanel strategies={strategies} lang={lang} />}
-        {tab === 'costs' && <CostCalculator lang={lang} />}
+        {tab === 'terminal' && (
+          <TradingTerminal
+            brokerId={activeBroker}
+            onBrokerChange={setActiveBroker}
+            strategies={strategies}
+            lang={lang}
+            theme={theme}
+          />
+        )}
+        {tab === 'backtest' && <BacktestPanel strategies={strategies} lang={lang} theme={theme} />}
+        {tab === 'costs' && <CostCalculator lang={lang} theme={theme} />}
       </main>
+
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onSaved={refreshOverview}
+        lang={lang}
+        theme={theme}
+      />
 
       {/* Global Emergency STOP Confirmation Modal */}
       {confirmStopOpen && (

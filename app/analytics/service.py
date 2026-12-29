@@ -62,9 +62,8 @@ async def build_command_center_overview(
     cash_pct = round((cash_free / alloc_base) * 100.0, 1) if (cash_free + locked_margin) > 0 else 100.0
     trades_pct = round(100.0 - cash_pct, 1) if (cash_free + locked_margin) > 0 else 0.0
 
-    # Parse historical orders from SQLite
-    all_orders = store.list_orders(limit=200)
-    broker_orders = [o for o in all_orders if o.get("broker") == broker_id] or all_orders
+    # Parse historical orders strictly for the selected broker (never bleed another broker's orders)
+    broker_orders = store.list_orders(limit=200, broker=broker_id)
 
     now = datetime.now(timezone.utc)
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -158,9 +157,9 @@ async def build_command_center_overview(
     hold_vals = [t["hold_seconds"] for t in closed_trades if t["hold_seconds"] > 0]
     avg_hold_minutes = round((sum(hold_vals) / len(hold_vals)) / 60.0, 1) if hold_vals else 0.0
 
-    rm = RiskManager()
-    risk_per_trade_usd = round(total_equity * (rm.config.risk_per_trade_pct / 100.0), 2)
-    max_trade_size_usd = round(total_equity * (rm.config.max_position_pct / 100.0), 2)
+    rm_cfg = execution.risk_manager.config
+    risk_per_trade_usd = round(total_equity * (rm_cfg.risk_per_trade_pct / 100.0), 2)
+    max_trade_size_usd = round(total_equity * (rm_cfg.max_position_pct / 100.0), 2)
 
     regime_label = "Sideways / Neutral"
     regime_tone = "neutral"
@@ -237,13 +236,13 @@ async def build_command_center_overview(
         b_end = b_start + bucket_len
         sig_count = 0
         ord_count = 0
+        # Count signals from execution logs (avoid double counting orders that also exist in broker_orders)
         for log in logs:
+            if log.get("level") == "ORDER":
+                continue
             ldt = _parse_iso(str(log.get("timestamp", "")))
             if b_start <= ldt < b_end:
-                if log.get("level") == "ORDER":
-                    ord_count += 1
-                else:
-                    sig_count += 1
+                sig_count += 1
         for o in broker_orders:
             odt = _parse_iso(str(o.get("created_at", "")))
             if b_start <= odt < b_end:
@@ -264,34 +263,40 @@ async def build_command_center_overview(
     elif broker_orders:
         last_event_label = str(broker_orders[0].get("symbol", "ORDER"))
 
+    active_sleeves = execution.active_sleeves
+    active_symbols = {s.symbol.upper() for s in active_sleeves}
     bot_cfg = bot_status.get("config", {})
     busiest_agent = str(bot_cfg.get("strategy_id") or "ema_crossover").upper()
 
     is_weekday = now.weekday() < 5
+    crypto_active = bool(active_symbols & {"BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT"})
+    gold_active = "XAUUSD" in active_symbols
+    forex_active = bool(active_symbols & {"EURUSD", "GBPUSD"})
+
     sessions = [
         {
             "id": "crypto",
             "label": "Crypto (Binance)",
             "broker_id": "binance",
             "symbol": "BTCUSDT",
-            "status": "running" if bot_status.get("running") and bot_cfg.get("symbol") in {"BTCUSDT", "ETHUSDT", "SOLUSDT"} else "24/7 ready",
-            "active": bool(bot_status.get("running") and bot_cfg.get("symbol") in {"BTCUSDT", "ETHUSDT", "SOLUSDT"}),
+            "status": "running" if crypto_active else "24/7 ready",
+            "active": crypto_active,
         },
         {
             "id": "gold",
             "label": "Gold (XAUUSD)",
             "broker_id": "exness",
             "symbol": "XAUUSD",
-            "status": "running" if bot_status.get("running") and bot_cfg.get("symbol") == "XAUUSD" else ("open" if is_weekday else "weekend"),
-            "active": bool(bot_status.get("running") and bot_cfg.get("symbol") == "XAUUSD"),
+            "status": "running" if gold_active else ("open" if is_weekday else "weekend"),
+            "active": gold_active,
         },
         {
             "id": "forex",
             "label": "Forex (EURUSD)",
             "broker_id": "capital",
             "symbol": "EURUSD",
-            "status": "running" if bot_status.get("running") and bot_cfg.get("symbol") == "EURUSD" else ("open" if is_weekday else "weekend"),
-            "active": bool(bot_status.get("running") and bot_cfg.get("symbol") == "EURUSD"),
+            "status": "running" if forex_active else ("open" if is_weekday else "weekend"),
+            "active": forex_active,
         },
     ]
 
@@ -334,17 +339,18 @@ async def build_command_center_overview(
         },
         "risk_limits": {
             "risk_per_trade_usd": risk_per_trade_usd,
-            "risk_per_trade_pct": rm.config.risk_per_trade_pct,
+            "risk_per_trade_pct": rm_cfg.risk_per_trade_pct,
             "max_trade_size_usd": max_trade_size_usd,
             "min_order_usd": rules.min_notional,
-            "max_open_positions": rm.config.max_open_positions,
+            "max_open_positions": rm_cfg.max_open_positions,
+            "max_daily_drawdown_pct": rm_cfg.max_daily_drawdown_pct,
         },
         "equity_curve": equity_curve,
         "activity": {
             "window": activity_window,
             "events_count": events_in_window,
-            "active_agents": 1 if bot_status.get("running") else 0,
-            "total_agents": 3,
+            "active_agents": len(active_sleeves),
+            "total_agents": max(3, len(execution._sleeves)),
             "last_event": last_event_label,
             "busiest_agent": busiest_agent,
             "bars": activity_bars,

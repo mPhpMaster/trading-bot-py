@@ -45,6 +45,17 @@ class BacktestResult:
     trades: list[dict[str, Any]] = field(default_factory=list)
 
 
+INTERVAL_BARS_PER_YEAR: dict[str, float] = {
+    "1m": 525_600.0,
+    "5m": 105_120.0,
+    "15m": 35_040.0,
+    "30m": 17_520.0,
+    "1h": 8_760.0,
+    "4h": 2_190.0,
+    "1d": 365.0,
+}
+
+
 class BacktestEngine:
     """Simulates a strategy on historical OHLCV candles with broker-specific fees, spread, and shorting rules."""
 
@@ -187,13 +198,13 @@ class BacktestEngine:
                     _close_pos(position, bar.close, bar.timestamp, "SIGNAL_EXIT")
                     position = None
 
-            # 3) Mark-to-market equity
+            # 3) Mark-to-market equity (net of entry fee already incurred)
             mtm = equity
             if position is not None:
                 if position["side"] == "BUY":
-                    mtm += (bar.close - position["entry_price"]) * position["qty"]
+                    mtm += (bar.close - position["entry_price"]) * position["qty"] - position["entry_fee"]
                 else:
-                    mtm += (position["entry_price"] - bar.close) * position["qty"]
+                    mtm += (position["entry_price"] - bar.close) * position["qty"] - position["entry_fee"]
 
             if mtm > peak_equity:
                 peak_equity = mtm
@@ -225,14 +236,15 @@ class BacktestEngine:
         gross_losses = abs(sum(t.net_pnl for t in losses))
         profit_factor = round(gross_wins / gross_losses, 2) if gross_losses > 0 else (round(gross_wins, 2) if gross_wins > 0 else 0.0)
 
-        # Annualized Sharpe approximation
+        # Interval-aware annualized Sharpe ratio
         sharpe = 0.0
         if len(bar_returns) > 2:
             mean_r = sum(bar_returns) / len(bar_returns)
             var_r = sum((r - mean_r) ** 2 for r in bar_returns) / len(bar_returns)
             std_r = math.sqrt(var_r)
             if std_r > 0:
-                sharpe = round((mean_r / std_r) * math.sqrt(252), 2)
+                bars_per_year = INTERVAL_BARS_PER_YEAR.get(interval, 252.0)
+                sharpe = round((mean_r / std_r) * math.sqrt(bars_per_year), 2)
 
         net_profit = round(equity - initial_capital, 2)
         return_pct = round((net_profit / initial_capital) * 100.0, 2) if initial_capital > 0 else 0.0
@@ -258,3 +270,43 @@ class BacktestEngine:
             equity_curve=equity_curve,
             trades=[t.__dict__ for t in trades],
         )
+
+    def optimize(
+        self,
+        broker_id: str,
+        strategy_factory: Any,
+        param_grid: list[dict[str, Any]],
+        symbol: str,
+        interval: str,
+        candles: list[Candle],
+        rules: TradingRules,
+        initial_capital: float = 10000.0,
+    ) -> list[dict[str, Any]]:
+        """Evaluate multiple strategy parameter sets and rank by return & Sharpe."""
+        ranked: list[dict[str, Any]] = []
+        for params in param_grid:
+            strat = strategy_factory(params)
+            res = self.run(
+                broker_id=broker_id,
+                strategy=strat,
+                symbol=symbol,
+                interval=interval,
+                candles=candles,
+                rules=rules,
+                initial_capital=initial_capital,
+            )
+            ranked.append(
+                {
+                    "params": params,
+                    "return_pct": res.return_pct,
+                    "net_profit": res.net_profit,
+                    "sharpe_ratio": res.sharpe_ratio,
+                    "win_rate_pct": res.win_rate_pct,
+                    "max_drawdown_pct": res.max_drawdown_pct,
+                    "total_trades": res.total_trades,
+                    "total_fees": res.total_fees,
+                    "profit_factor": res.profit_factor,
+                }
+            )
+        ranked.sort(key=lambda r: (r["return_pct"], r["sharpe_ratio"]), reverse=True)
+        return ranked
