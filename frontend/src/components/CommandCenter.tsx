@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
+  Download,
   Maximize2,
   Play,
   Search,
@@ -8,6 +9,7 @@ import {
   X,
 } from 'lucide-react'
 import { CommandCenterOverview, api } from '../api/client'
+import { downloadCsv } from '../utils/csv'
 import { formatUserError } from '../utils/errors'
 import { usePersistedState } from '../utils/usePersistedState'
 
@@ -234,6 +236,24 @@ export const CommandCenter: React.FC<Props> = ({
     }
     return true
   })
+
+  const exportBlotterCsv = () => {
+    downloadCsv(
+      `blotter_${brokerId}_${blotterFilter}.csv`,
+      ['ID', 'Time', 'Timestamp', 'Side', 'Symbol', 'Quantity', 'Price', 'Status', 'Realized PnL'],
+      filteredTrades.map((row) => [
+        row.id,
+        row.time,
+        row.timestamp,
+        row.tag,
+        row.symbol,
+        row.quantity,
+        row.price,
+        row.status,
+        row.realized_pnl ?? '',
+      ])
+    )
+  }
 
   const badgeCls = (tag: string) => {
     if (tag === 'LONG')
@@ -787,13 +807,24 @@ export const CommandCenter: React.FC<Props> = ({
                   {filteredTrades.length}
                 </span>
               </div>
-              <button
-                onClick={() => setExpandedTape(true)}
-                className="inline-flex items-center gap-1 rounded border border-[#2a344d] bg-[#141a28] px-2 py-0.5 text-[10px] text-slate-300 hover:text-white"
-              >
-                <Maximize2 className="h-3 w-3" />
-                {t('توسيع', 'Expand')}
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={exportBlotterCsv}
+                  disabled={filteredTrades.length === 0}
+                  className="inline-flex items-center gap-1 rounded border border-[#2a344d] bg-[#141a28] px-2 py-0.5 text-[10px] text-emerald-300 hover:text-white disabled:opacity-40"
+                  title={t('تصدير الصفقات المعروضة إلى CSV', 'Export visible trades to CSV')}
+                >
+                  <Download className="h-3 w-3" />
+                  CSV
+                </button>
+                <button
+                  onClick={() => setExpandedTape(true)}
+                  className="inline-flex items-center gap-1 rounded border border-[#2a344d] bg-[#141a28] px-2 py-0.5 text-[10px] text-slate-300 hover:text-white"
+                >
+                  <Maximize2 className="h-3 w-3" />
+                  {t('توسيع', 'Expand')}
+                </button>
+              </div>
             </div>
 
             {/* Search + All / Opened / Closed Filters */}
@@ -990,12 +1021,22 @@ export const CommandCenter: React.FC<Props> = ({
               <h3 className="text-sm font-bold text-white">
                 {t('السجل الكامل لجدول الصفقات', 'Full Trade Blotter')} ({filteredTrades.length})
               </h3>
-              <button
-                onClick={() => setExpandedTape(false)}
-                className="rounded p-1 text-slate-400 hover:bg-[#1b2234] hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-2">
+                <a
+                  href={api.getOrdersCsvUrl(brokerId)}
+                  download={`trades_${brokerId}.csv`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {t('تصدير السجل الكامل CSV', 'Download Full CSV')}
+                </a>
+                <button
+                  onClick={() => setExpandedTape(false)}
+                  className="rounded p-1 text-slate-400 hover:bg-[#1b2234] hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
             <div className="mt-3 max-h-[68vh] overflow-auto" dir="ltr">
               <table className="w-full border-collapse font-mono text-xs tabular-nums">

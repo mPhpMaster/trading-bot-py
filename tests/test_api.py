@@ -169,6 +169,69 @@ def test_api_brokers_backtest_and_paper_order_flow(tmp_path: Path) -> None:
         assert rst.status_code == 200
         assert len(client2.get("/api/brokers/paper/account").json()["positions"]) == 0
 
+        # Broker live diagnostic verify endpoint
+        ver = client2.post("/api/brokers/paper/verify", json={"symbol": "XAUUSD"})
+        assert ver.status_code == 200
+        assert ver.json()["report"]["overall_ok"] is True
+        assert len(ver.json()["report"]["checks"]) >= 4
+
+        # Binance PAPER mode OCO endpoint
+        oco = client2.post(
+            "/api/brokers/binance/oco",
+            json={
+                "symbol": "BTCUSDT",
+                "side": "SELL",
+                "quantity": 0.05,
+                "take_profit": 55000.0,
+                "stop_loss": 48000.0,
+            },
+        )
+        assert oco.status_code == 200
+        assert oco.json()["oco"]["mode"] == "paper"
+
+        # CSV export endpoints (orders + backtest history) with UTF-8 BOM
+        orders_csv = client2.get("/api/export/orders.csv")
+        assert orders_csv.status_code == 200
+        assert "text/csv" in orders_csv.headers["content-type"]
+        assert "id,created_at,broker,symbol" in orders_csv.content.decode("utf-8-sig")
+
+        bt_csv = client2.get("/api/export/backtest-history.csv")
+        assert bt_csv.status_code == 200
+        assert "id,created_at,broker,strategy" in bt_csv.content.decode("utf-8-sig")
+        assert "ema_crossover" in bt_csv.content.decode("utf-8-sig")
+
+        # AI Decision Strategy registered + backtestable + AI settings persisted
+        strat_ids = [s["id"] for s in client2.get("/api/strategies").json()["strategies"]]
+        assert "ai_decision" in strat_ids
+
+        ai_bt = client2.post(
+            "/api/backtest",
+            json={
+                "broker_id": "exness",
+                "strategy_id": "ai_decision",
+                "symbol": "XAUUSD",
+                "interval": "1h",
+                "limit": 120,
+                "compare_brokers": ["exness"],
+            },
+        )
+        assert ai_bt.status_code == 200
+
+        ai_upd = client2.put(
+            "/api/settings/ai",
+            json={
+                "enabled": False,
+                "provider": "gemini",
+                "model": "gemini-2.0-flash",
+                "api_key": "dummy-secret-key",
+                "min_confidence": 0.65,
+            },
+        )
+        assert ai_upd.status_code == 200
+        assert ai_upd.json()["ai"]["api_key_set"] is True
+        assert ai_upd.json()["ai"]["min_confidence"] == 0.65
+        assert "dummy-secret-key" not in str(ai_upd.json())
+
 
 def test_optional_api_auth_token_guard(tmp_path: Path) -> None:
     settings = Settings(database_path=str(tmp_path / "auth_bot.db"), api_auth_token="secret-xyz")
@@ -185,3 +248,10 @@ def test_optional_api_auth_token_guard(tmp_path: Path) -> None:
             headers={"Authorization": "Bearer secret-xyz"},
         )
         assert auth.status_code == 200
+        # Write endpoint with X-API-Key header (used by frontend Settings UI) also succeeds
+        auth_key = client.put(
+            "/api/settings/risk",
+            json={"risk_per_trade_pct": 1.8},
+            headers={"X-API-Key": "secret-xyz"},
+        )
+        assert auth_key.status_code == 200

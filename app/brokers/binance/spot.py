@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from decimal import Decimal, ROUND_DOWN
 import hashlib
 import hmac
 import time
@@ -113,7 +114,8 @@ class BinanceSpotBroker(BaseBroker):
                     f"{self.base_url}{self.API_PREFIX}/account?{query}",
                     headers={"X-MBX-APIKEY": self.api_key},
                 )
-                acct.raise_for_status()
+                if acct.status_code >= 400:
+                    raise ValueError(self._extract_binance_error(acct))
             self._connected = True
             self._last_error = None
             return True
@@ -265,6 +267,137 @@ class BinanceSpotBroker(BaseBroker):
             pass
         return 0.0
 
+    @staticmethod
+    def snap_to_step(value: float, step: float) -> str:
+        """Floor value cleanly to Binance stepSize/tickSize without float drift."""
+        d_val = Decimal(str(value))
+        d_step = Decimal(str(step)) if step and step > 0 else Decimal("0.000001")
+        snapped = (d_val / d_step).to_integral_value(rounding=ROUND_DOWN) * d_step
+        text = format(snapped.normalize(), "f")
+        if "." in text:
+            text = text.rstrip("0").rstrip(".")
+        return text or "0"
+
+    @staticmethod
+    def _extract_binance_error(resp: httpx.Response) -> str:
+        try:
+            payload = resp.json()
+            if isinstance(payload, dict) and "msg" in payload:
+                code = payload.get("code", resp.status_code)
+                return f"Binance error ({code}): {payload['msg']}"
+        except Exception:
+            pass
+        return f"Binance HTTP {resp.status_code}: {resp.text[:220]}"
+
+    def build_oco_params(
+        self,
+        symbol: str,
+        side: OrderSide,
+        quantity: float,
+        take_profit: float,
+        stop_loss: float,
+        rules: TradingRules,
+        stop_limit_price: Optional[float] = None,
+    ) -> dict[str, Any]:
+        """Build Binance Spot API v3 POST /api/v3/orderList/oco payload."""
+        qty_str = self.snap_to_step(quantity, rules.step_size)
+        if float(qty_str) < rules.min_qty:
+            raise ValueError(
+                f"OCO quantity {qty_str} is below Binance minQty {rules.min_qty} for {symbol.upper()}."
+            )
+
+        tp_str = self.snap_to_step(take_profit, rules.tick_size)
+        sl_stop_str = self.snap_to_step(stop_loss, rules.tick_size)
+
+        if side == OrderSide.SELL:
+            # Exiting a LONG: TP sits ABOVE market (LIMIT_MAKER), SL sits BELOW market (STOP_LOSS_LIMIT)
+            if float(tp_str) <= float(sl_stop_str):
+                raise ValueError("For Spot SELL OCO, take_profit must be strictly greater than stop_loss.")
+            raw_limit = stop_limit_price if stop_limit_price is not None else stop_loss * 0.998
+            sl_limit_str = self.snap_to_step(min(raw_limit, stop_loss), rules.tick_size)
+            return {
+                "symbol": symbol.upper(),
+                "side": "SELL",
+                "quantity": qty_str,
+                "aboveType": "LIMIT_MAKER",
+                "abovePrice": tp_str,
+                "belowType": "STOP_LOSS_LIMIT",
+                "belowStopPrice": sl_stop_str,
+                "belowPrice": sl_limit_str,
+                "belowTimeInForce": "GTC",
+            }
+        else:
+            # Exiting a SHORT (rare in Spot, supported for completeness): SL above, TP below
+            if float(sl_stop_str) <= float(tp_str):
+                raise ValueError("For BUY OCO, stop_loss must be strictly greater than take_profit.")
+            raw_limit = stop_limit_price if stop_limit_price is not None else stop_loss * 1.002
+            sl_limit_str = self.snap_to_step(max(raw_limit, stop_loss), rules.tick_size)
+            return {
+                "symbol": symbol.upper(),
+                "side": "BUY",
+                "quantity": qty_str,
+                "aboveType": "STOP_LOSS_LIMIT",
+                "aboveStopPrice": sl_stop_str,
+                "abovePrice": sl_limit_str,
+                "aboveTimeInForce": "GTC",
+                "belowType": "LIMIT_MAKER",
+                "belowPrice": tp_str,
+            }
+
+    async def place_oco_order(
+        self,
+        symbol: str,
+        side: OrderSide,
+        quantity: float,
+        take_profit: float,
+        stop_loss: float,
+        stop_limit_price: Optional[float] = None,
+    ) -> dict[str, Any]:
+        """Place a native Binance Spot OCO order (POST /api/v3/orderList/oco) or attach SL/TP in PAPER mode."""
+        sym = symbol.upper()
+        if self.mode == BrokerMode.PAPER:
+            positions = await self._paper_delegate.get_positions()
+            attached = False
+            for p in positions:
+                if p.symbol.upper() == sym:
+                    p.stop_loss = stop_loss
+                    p.take_profit = take_profit
+                    attached = True
+            return {
+                "mode": "paper",
+                "symbol": sym,
+                "side": side.value,
+                "quantity": quantity,
+                "take_profit": take_profit,
+                "stop_loss": stop_loss,
+                "attached_to_paper_position": attached,
+            }
+
+        if not self.has_credentials:
+            raise PermissionError(
+                "Binance OCO orders require BINANCE_API_KEY and BINANCE_API_SECRET."
+            )
+
+        rules = await self.get_trading_rules(sym)
+        params = self.build_oco_params(
+            symbol=sym,
+            side=side,
+            quantity=quantity,
+            take_profit=take_profit,
+            stop_loss=stop_loss,
+            rules=rules,
+            stop_limit_price=stop_limit_price,
+        )
+        client = await self._client()
+        query = self._sign_params(params)
+        resp = await client.post(
+            f"{self.base_url}{self.API_PREFIX}/orderList/oco?{query}",
+            headers={"X-MBX-APIKEY": self.api_key},
+        )
+        if resp.status_code >= 400:
+            raise ValueError(self._extract_binance_error(resp))
+        return resp.json()
+
     async def place_order(self, order: OrderRequest) -> Order:
         if self.mode == BrokerMode.PAPER:
             result = await self._paper_delegate.place_order(order)
@@ -276,11 +409,20 @@ class BinanceSpotBroker(BaseBroker):
                 "Binance Testnet/Live order placement requires BINANCE_API_KEY and BINANCE_API_SECRET."
             )
 
+        sym = order.symbol.upper()
+        rules = await self.get_trading_rules(sym)
+        qty_str = self.snap_to_step(order.quantity, rules.step_size)
+        snapped_qty = float(qty_str)
+        if snapped_qty < rules.min_qty:
+            raise ValueError(
+                f"Order quantity {qty_str} is below Binance minQty {rules.min_qty} for {sym}."
+            )
+
         params: dict[str, Any] = {
-            "symbol": order.symbol.upper(),
+            "symbol": sym,
             "side": order.side.value,
             "type": order.order_type.value,
-            "quantity": f"{order.quantity:.6f}".rstrip("0").rstrip("."),
+            "quantity": qty_str,
         }
         if order.order_type == OrderType.LIMIT:
             if order.price is None:
@@ -289,7 +431,7 @@ class BinanceSpotBroker(BaseBroker):
                 params["type"] = "LIMIT_MAKER"
             else:
                 params["timeInForce"] = "GTC"
-            params["price"] = str(order.price)
+            params["price"] = self.snap_to_step(order.price, rules.tick_size)
 
         client = await self._client()
         query = self._sign_params(params)
@@ -297,32 +439,148 @@ class BinanceSpotBroker(BaseBroker):
             f"{self.base_url}{self.API_PREFIX}/order?{query}",
             headers={"X-MBX-APIKEY": self.api_key},
         )
-        resp.raise_for_status()
+        if resp.status_code >= 400:
+            raise ValueError(self._extract_binance_error(resp))
         data = resp.json()
 
         fills = data.get("fills", [])
         avg_price = (
             float(fills[0]["price"])
             if fills
-            else float(data.get("price") or await self._get_ticker_price(order.symbol))
+            else float(data.get("price") or await self._get_ticker_price(sym))
         )
         commission = sum(float(f.get("commission", 0)) for f in fills)
         commission_asset = fills[0].get("commissionAsset", "USDT") if fills else "USDT"
+        executed_qty = float(data.get("executedQty", snapped_qty) or snapped_qty)
+        order_status = OrderStatus(data.get("status", "FILLED"))
+
+        # Automatically place server-side Binance Spot OCO (SL + TP) for filled BUY entries!
+        if (
+            order.side == OrderSide.BUY
+            and order.stop_loss is not None
+            and order.take_profit is not None
+            and order_status == OrderStatus.FILLED
+            and executed_qty > 0
+        ):
+            base_asset = sym.replace("USDT", "").replace("USDC", "").replace("BUSD", "")
+            net_qty = executed_qty
+            if commission_asset.upper() == base_asset.upper() and commission > 0:
+                net_qty = max(0.0, executed_qty - commission)
+            try:
+                oco_resp = await self.place_oco_order(
+                    symbol=sym,
+                    side=OrderSide.SELL,
+                    quantity=net_qty,
+                    take_profit=order.take_profit,
+                    stop_loss=order.stop_loss,
+                )
+                data["oco_order_list_id"] = oco_resp.get("orderListId")
+                data["oco_status"] = oco_resp.get("listOrderStatus", "EXECUTING")
+                data["oco_raw"] = oco_resp
+            except Exception as oco_exc:
+                data["oco_warning"] = str(oco_exc)
 
         return Order(
             id=str(data.get("orderId")),
             broker=self.broker_id,
-            symbol=data.get("symbol", order.symbol.upper()),
+            symbol=data.get("symbol", sym),
             side=OrderSide(data.get("side", order.side.value)),
             order_type=OrderType(data.get("type", order.order_type.value)),
-            quantity=float(data.get("origQty", order.quantity)),
-            filled_quantity=float(data.get("executedQty", order.quantity)),
+            quantity=float(data.get("origQty", snapped_qty)),
+            filled_quantity=executed_qty,
             price=avg_price,
-            status=OrderStatus(data.get("status", "FILLED")),
+            status=order_status,
             commission=commission,
             commission_asset=commission_asset,
+            stop_loss=order.stop_loss,
+            take_profit=order.take_profit,
             raw=data,
         )
+
+    async def verify_connection(self, symbol: str = "BTCUSDT") -> dict[str, Any]:
+        """Run full Binance Spot diagnostic including signed /api/v3/order/test dry-run."""
+        sym = symbol.upper()
+        if not sym.endswith(("USDT", "USDC", "BUSD", "BTC", "ETH")):
+            sym = "BTCUSDT"
+        report = await super().verify_connection(symbol=sym)
+        checks: list[dict[str, Any]] = report["checks"]
+
+        if self.mode == BrokerMode.PAPER:
+            checks.append(
+                {
+                    "id": "order_dry_run",
+                    "ok": True,
+                    "detail": "PAPER mode active — local simulated execution & SL/TP watcher ready.",
+                }
+            )
+            checks.append(
+                {
+                    "id": "oco_ready",
+                    "ok": True,
+                    "detail": "Switch to TESTNET + add keys from testnet.binance.vision to test server-side OCO.",
+                }
+            )
+            report["overall_ok"] = all(c["ok"] for c in checks)
+            return report
+
+        if not self.has_credentials:
+            checks.append(
+                {
+                    "id": "order_dry_run",
+                    "ok": False,
+                    "detail": "Missing API Key/Secret — add Testnet keys from testnet.binance.vision to verify signed orders.",
+                }
+            )
+            report["overall_ok"] = False
+            return report
+
+        # Signed dry-run against POST /api/v3/order/test (zero balance spent!)
+        try:
+            rules = await self.get_trading_rules(sym)
+            ticker_px = await self._get_ticker_price(sym) or 50000.0
+            test_qty_raw = max(rules.min_qty * 2, (rules.min_notional * 1.25) / ticker_px)
+            qty_str = self.snap_to_step(test_qty_raw, rules.step_size)
+            query = self._sign_params(
+                {
+                    "symbol": sym,
+                    "side": "BUY",
+                    "type": "MARKET",
+                    "quantity": qty_str,
+                }
+            )
+            client = await self._client()
+            resp = await client.post(
+                f"{self.base_url}{self.API_PREFIX}/order/test?{query}",
+                headers={"X-MBX-APIKEY": self.api_key},
+            )
+            if resp.status_code == 200:
+                checks.append(
+                    {
+                        "id": "order_dry_run",
+                        "ok": True,
+                        "detail": f"Signed /api/v3/order/test PASSED for {qty_str} {sym} (LOT_SIZE & HMAC verified).",
+                    }
+                )
+                checks.append(
+                    {
+                        "id": "oco_ready",
+                        "ok": True,
+                        "detail": "Server-side OCO (/api/v3/orderList/oco) auto-attaches when BUY orders include SL + TP.",
+                    }
+                )
+            else:
+                checks.append(
+                    {
+                        "id": "order_dry_run",
+                        "ok": False,
+                        "detail": self._extract_binance_error(resp),
+                    }
+                )
+        except Exception as exc:
+            checks.append({"id": "order_dry_run", "ok": False, "detail": str(exc)})
+
+        report["overall_ok"] = all(c["ok"] for c in checks)
+        return report
 
     async def cancel_order(self, order_id: str, symbol: Optional[str] = None) -> bool:
         if self.mode == BrokerMode.PAPER:

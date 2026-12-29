@@ -189,7 +189,7 @@ export const TradingTerminal: React.FC<Props> = ({
       return
     }
     try {
-      await api.placeOrder(brokerId, {
+      const res = await api.placeOrder(brokerId, {
         symbol,
         side,
         order_type: orderType,
@@ -200,6 +200,15 @@ export const TradingTerminal: React.FC<Props> = ({
         trailing_stop_pct: trailingPct ? Number(trailingPct) : null,
         post_only: orderType === 'LIMIT' ? postOnly : false,
       })
+      const raw = (res.order?.raw as Record<string, unknown> | undefined) || {}
+      if (raw.oco_warning) {
+        setNotice(
+          t(
+            `تم تنفيذ الصفقة، لكن تعذر إرفاق أمر OCO على السيرفر: ${String(raw.oco_warning)}`,
+            `Order filled, but server-side OCO failed: ${String(raw.oco_warning)}`
+          )
+        )
+      }
       await loadData()
     } catch (err) {
       setNotice(formatUserError(err, lang))
@@ -818,6 +827,15 @@ export const TradingTerminal: React.FC<Props> = ({
                 />
               </div>
             </div>
+
+            {brokerId === 'binance' && sl && tp && (
+              <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] text-emerald-300">
+                {t(
+                  'حماية OCO تلقائية: عند الشراء على Binance Testnet/Live سيتم إرسال أمر OCO مباشر على السيرفر للـ SL و TP.',
+                  'Auto Server OCO: BUY orders on Binance Testnet/Live automatically submit a server-side OCO (SL + TP).'
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-2.5 pt-2">
               <button

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+from app.ai.advisor import AIAdvisor
 from app.brokers.registry import BrokerRegistry
 from app.database.store import DatabaseStore
 from app.models import OrderRequest, OrderSide, OrderType, SignalAction
@@ -62,10 +63,12 @@ class ExecutionEngine:
         registry: BrokerRegistry,
         store: DatabaseStore,
         notifier: Optional[AlertNotifier] = None,
+        ai_advisor: Optional[AIAdvisor] = None,
     ) -> None:
         self.registry = registry
         self.store = store
         self.notifier = notifier or AlertNotifier(store)
+        self.ai_advisor = ai_advisor or AIAdvisor(store)
         self.risk_manager = RiskManager(self._load_risk_config())
 
         self._sleeves: dict[str, SleeveRuntime] = {}
@@ -286,6 +289,14 @@ class ExecutionEngine:
         candles = await broker.get_candles(sym, interval=interval, limit=140)
         latest_candle_ts = candles[-1].timestamp if candles else None
         signal = strategy.generate_signal(symbol=sym, candles=candles, allow_short=rules.supports_short)
+        if strategy_id == "ai_decision" and self.ai_advisor.is_ready:
+            signal = await self.ai_advisor.refine_signal(
+                symbol=sym,
+                interval=interval,
+                candles=candles,
+                base_signal=signal,
+                allow_short=rules.supports_short,
+            )
         sleeve.last_signal = signal.model_dump(mode="json")
 
         self._log(

@@ -221,6 +221,24 @@ class ExnessApiBroker(BaseBroker):
             max_leverage=200.0,
         )
 
+    async def verify_connection(self, symbol: str = "XAUUSD") -> dict[str, Any]:
+        sym = "XAUUSD" if symbol.upper() == "BTCUSDT" else symbol.upper()
+        report = await super().verify_connection(symbol=sym)
+        if self.mode != BrokerMode.PAPER:
+            report["checks"].append(
+                {
+                    "id": "direct_api",
+                    "ok": self.has_credentials and self._connected,
+                    "detail": (
+                        f"Direct REST API connected for account {self.account_id} (no MetaTrader needed)."
+                        if (self.has_credentials and self._connected)
+                        else "Requires verified Exness Direct API key, secret & compatible Exness account ID."
+                    ),
+                }
+            )
+            report["overall_ok"] = all(c["ok"] for c in report["checks"])
+        return report
+
     def get_info(self) -> BrokerInfo:
         return BrokerInfo(
             id=self.broker_id,

@@ -8,6 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.ai.advisor import AIAdvisor
 from app.api.routes import router as api_router
 from app.brokers.registry import BrokerRegistry
 from app.config import Settings, get_settings
@@ -24,12 +25,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         registry = BrokerRegistry(cfg)
         store = DatabaseStore(cfg.resolved_db_path)
         notifier = AlertNotifier(store=store)
-        execution = ExecutionEngine(registry=registry, store=store, notifier=notifier)
+        ai_advisor = AIAdvisor(store=store, settings=cfg)
+        execution = ExecutionEngine(
+            registry=registry,
+            store=store,
+            notifier=notifier,
+            ai_advisor=ai_advisor,
+        )
 
         app.state.settings = cfg
         app.state.registry = registry
         app.state.store = store
         app.state.notifier = notifier
+        app.state.ai_advisor = ai_advisor
         app.state.execution = execution
 
         await registry.startup(store=store)

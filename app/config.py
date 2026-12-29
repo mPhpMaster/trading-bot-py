@@ -43,6 +43,13 @@ class Settings(BaseSettings):
     capital_identifier: str = ""
     capital_password: str = ""
 
+    # Optional AI Decision Strategy (Gemini / OpenAI-compatible)
+    ai_provider: str = "gemini"  # gemini | openai_compatible
+    ai_model: str = "gemini-2.0-flash"
+    gemini_api_key: str = ""
+    ai_api_key: str = ""
+    ai_base_url: str = ""
+
     @property
     def cors_origin_list(self) -> list[str]:
         if self.app_env == "development" and not self.cors_origins.strip():

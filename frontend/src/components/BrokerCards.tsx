@@ -1,6 +1,18 @@
 import React, { useState } from 'react'
-import { AlertCircle, Check, Copy, KeyRound, Plug, PlugZap, ShieldCheck, X } from 'lucide-react'
-import { BrokerInfo, api } from '../api/client'
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Copy,
+  KeyRound,
+  Plug,
+  PlugZap,
+  ShieldCheck,
+  Stethoscope,
+  X,
+  XCircle,
+} from 'lucide-react'
+import { BrokerInfo, BrokerVerifyReport, api } from '../api/client'
 import { formatUserError } from '../utils/errors'
 import { DeskTheme } from './CommandCenter'
 
@@ -22,8 +34,25 @@ export const BrokerCards: React.FC<Props> = ({ brokers, configExport, onRefresh,
   const [editing, setEditing] = useState<BrokerInfo | null>(null)
   const [form, setForm] = useState<Record<string, string>>({})
   const [feedback, setFeedback] = useState<string | null>(null)
+  const [reports, setReports] = useState<Record<string, BrokerVerifyReport>>({})
+  const [verifyingId, setVerifyingId] = useState<string | null>(null)
 
   const t = (ar: string, en: string) => (lang === 'ar' ? ar : en)
+
+  const handleVerify = async (broker: BrokerInfo) => {
+    setVerifyingId(broker.id)
+    setFeedback(null)
+    try {
+      const defaultSym = broker.id === 'exness' ? 'XAUUSD' : broker.id === 'capital' ? 'EURUSD' : 'BTCUSDT'
+      const res = await api.verifyBroker(broker.id, defaultSym)
+      setReports((prev) => ({ ...prev, [broker.id]: res.report }))
+      await onRefresh()
+    } catch (err) {
+      setFeedback(formatUserError(err, lang))
+    } finally {
+      setVerifyingId(null)
+    }
+  }
 
   const handleModeSwitch = async (broker: BrokerInfo, mode: string) => {
     setBusyId(broker.id)
@@ -226,9 +255,46 @@ export const BrokerCards: React.FC<Props> = ({ brokers, configExport, onRefresh,
                     {formatUserError(broker.last_error, lang)}
                   </p>
                 )}
+
+                {reports[broker.id] && (
+                  <div className="mt-3 rounded-lg border border-white/10 bg-[#0b0e14] p-3 text-[11px]">
+                    <div className="flex items-center justify-between border-b border-white/5 pb-1.5">
+                      <span className="font-semibold text-slate-200">
+                        {t('تقرير الفحص الحي', 'Live Diagnostic Report')} ({reports[broker.id].mode.toUpperCase()})
+                      </span>
+                      <button
+                        onClick={() =>
+                          setReports((prev) => {
+                            const next = { ...prev }
+                            delete next[broker.id]
+                            return next
+                          })
+                        }
+                        className="text-slate-500 hover:text-white"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                    <div className="mt-2 space-y-1.5">
+                      {reports[broker.id].checks.map((chk) => (
+                        <div key={chk.id} className="flex items-start gap-2">
+                          {chk.ok ? (
+                            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                          ) : (
+                            <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <span className="font-mono text-[10px] uppercase text-slate-400">{chk.id}: </span>
+                            <span className={chk.ok ? 'text-slate-200' : 'text-rose-300'}>{chk.detail}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
-              <div className="mt-4 flex items-center gap-2 border-t border-[#1e2538] pt-4">
+              <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-[#1e2538] pt-4">
                 <button
                   disabled={isBusy}
                   onClick={() => handleToggleConnect(broker)}
@@ -246,6 +312,19 @@ export const BrokerCards: React.FC<Props> = ({ brokers, configExport, onRefresh,
                     : broker.connected
                     ? t('قطع الاتصال', 'Disconnect')
                     : t('اتصال', 'Connect')}
+                </button>
+
+                <button
+                  disabled={verifyingId === broker.id}
+                  onClick={() => void handleVerify(broker)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/10 px-3 py-2 text-xs font-medium text-sky-300 hover:bg-sky-500/20"
+                  title={t(
+                    'اختبار الاتصال، الرصيد، الشموع، الفلاتر، وDry-Run بدون أموال حقيقية',
+                    'Test ping, account, candles, LOT_SIZE filters & signed dry-run without spending funds'
+                  )}
+                >
+                  <Stethoscope className="h-3.5 w-3.5" />
+                  {verifyingId === broker.id ? '...' : t('فحص تجريبي', 'Verify')}
                 </button>
 
                 {broker.id !== 'paper' && (

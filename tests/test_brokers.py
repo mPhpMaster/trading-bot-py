@@ -179,3 +179,74 @@ def test_capital_iso_timestamp_and_exness_client_refresh() -> None:
     exness.configure(api_key="new_key")
     assert exness._http is None
     assert exness.api_key == "new_key"
+
+
+@pytest.mark.asyncio
+async def test_binance_step_snapping_and_oco_payload() -> None:
+    from app.models import TradingRules
+
+    assert BinanceSpotBroker.snap_to_step(0.123456, 0.001) == "0.123"
+    assert BinanceSpotBroker.snap_to_step(65123.459, 0.01) == "65123.45"
+
+    broker = BinanceSpotBroker(mode=BrokerMode.TESTNET, api_key="k", api_secret="s")
+    rules = TradingRules(symbol="BTCUSDT", min_qty=0.0001, step_size=0.0001, tick_size=0.01, min_notional=10.0)
+    params = broker.build_oco_params(
+        symbol="BTCUSDT",
+        side=OrderSide.SELL,
+        quantity=0.05129,
+        take_profit=55000.556,
+        stop_loss=48000.129,
+        rules=rules,
+    )
+    assert params["symbol"] == "BTCUSDT"
+    assert params["side"] == "SELL"
+    assert params["quantity"] == "0.0512"
+    assert params["aboveType"] == "LIMIT_MAKER"
+    assert params["abovePrice"] == "55000.55"
+    assert params["belowType"] == "STOP_LOSS_LIMIT"
+    assert params["belowStopPrice"] == "48000.12"
+    assert float(params["belowPrice"]) <= float(params["belowStopPrice"])
+    assert params["belowTimeInForce"] == "GTC"
+
+    with pytest.raises(ValueError, match="strictly greater"):
+        broker.build_oco_params(
+            symbol="BTCUSDT",
+            side=OrderSide.SELL,
+            quantity=0.05,
+            take_profit=47000.0,
+            stop_loss=48000.0,
+            rules=rules,
+        )
+
+    # PAPER mode OCO attaches SL/TP directly to open position
+    paper_binance = BinanceSpotBroker(mode=BrokerMode.PAPER)
+    paper_binance._paper_delegate.use_live_prices = False
+    await paper_binance.connect()
+    await paper_binance.place_order(
+        OrderRequest(symbol="BTCUSDT", side=OrderSide.BUY, order_type=OrderType.MARKET, quantity=0.05, price=50000.0)
+    )
+    oco_res = await paper_binance.place_oco_order(
+        symbol="BTCUSDT", side=OrderSide.SELL, quantity=0.05, take_profit=54000.0, stop_loss=48000.0
+    )
+    assert oco_res["attached_to_paper_position"] is True
+    pos = (await paper_binance.get_positions())[0]
+    assert pos.take_profit == 54000.0 and pos.stop_loss == 48000.0
+    await paper_binance.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_ai_decision_strategy_and_json_parser() -> None:
+    from app.ai.advisor import AIAdvisor
+    from app.strategies.ai_decision import AIDecisionStrategy
+
+    paper = PaperBroker(use_live_prices=False)
+    candles = await paper.get_candles("BTCUSDT", interval="1h", limit=120)
+    strat = AIDecisionStrategy()
+    sig = strat.generate_signal("BTCUSDT", candles, allow_short=True)
+    assert sig.symbol == "BTCUSDT"
+    assert sig.price > 0
+    assert "quant_score" in sig.metadata
+
+    parsed = AIAdvisor._extract_json_object('```json\n{"action": "BUY", "confidence": 0.82, "reason": "Strong trend"}\n```')
+    assert parsed["action"] == "BUY"
+    assert parsed["confidence"] == 0.82

@@ -101,3 +101,68 @@ class BaseBroker(ABC):
         """Update runtime credentials or mode safely."""
         if "mode" in kwargs and kwargs["mode"]:
             self.mode = BrokerMode(kwargs["mode"])
+
+    async def verify_connection(self, symbol: str = "BTCUSDT") -> dict[str, Any]:
+        """Run a safe, non-destructive end-to-end diagnostic check against this broker."""
+        checks: list[dict[str, Any]] = []
+        ok_connect = await self.connect()
+        checks.append(
+            {
+                "id": "connection",
+                "ok": ok_connect,
+                "detail": (
+                    f"Connected to {self.display_name} ({self.mode.value})"
+                    if ok_connect
+                    else (self.last_error or "Connection failed")
+                ),
+            }
+        )
+
+        balances_summary = ""
+        if ok_connect:
+            try:
+                bals = await self.get_balance()
+                balances_summary = ", ".join(
+                    f"{b.asset}: {b.free:,.4f}" for b in bals[:4]
+                ) or "No non-zero balances"
+                checks.append({"id": "account", "ok": True, "detail": balances_summary})
+            except Exception as exc:
+                checks.append({"id": "account", "ok": False, "detail": str(exc)})
+        else:
+            checks.append({"id": "account", "ok": False, "detail": "Skipped (not connected)"})
+
+        try:
+            candles = await self.get_candles(symbol=symbol, interval="1h", limit=20)
+            last_px = candles[-1].close if candles else 0.0
+            checks.append(
+                {
+                    "id": "market_data",
+                    "ok": len(candles) > 0,
+                    "detail": f"{len(candles)} candles for {symbol.upper()} (last: {last_px:,.4f})",
+                }
+            )
+        except Exception as exc:
+            checks.append({"id": "market_data", "ok": False, "detail": str(exc)})
+
+        try:
+            rules = await self.get_trading_rules(symbol)
+            checks.append(
+                {
+                    "id": "rules",
+                    "ok": True,
+                    "detail": (
+                        f"stepSize={rules.step_size}, tickSize={rules.tick_size}, "
+                        f"minNotional=${rules.min_notional}"
+                    ),
+                }
+            )
+        except Exception as exc:
+            checks.append({"id": "rules", "ok": False, "detail": str(exc)})
+
+        return {
+            "broker_id": self.broker_id,
+            "mode": self.mode.value,
+            "symbol": symbol.upper(),
+            "overall_ok": all(c["ok"] for c in checks),
+            "checks": checks,
+        }

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Type
 
+from app.strategies.ai_decision import AIDecisionStrategy
 from app.strategies.base import BaseStrategy
 from app.strategies.bollinger_breakout import BollingerBreakoutStrategy
 from app.strategies.ema_crossover import EMACrossoverStrategy
@@ -13,6 +14,7 @@ STRATEGIES: dict[str, Type[BaseStrategy]] = {
     RSIMeanReversionStrategy.strategy_id: RSIMeanReversionStrategy,
     TrendPullbackStrategy.strategy_id: TrendPullbackStrategy,
     BollingerBreakoutStrategy.strategy_id: BollingerBreakoutStrategy,
+    AIDecisionStrategy.strategy_id: AIDecisionStrategy,
 }
 
 DEFAULT_OPTIMIZATION_GRIDS: dict[str, list[dict[str, Any]]] = {
@@ -35,6 +37,11 @@ DEFAULT_OPTIMIZATION_GRIDS: dict[str, list[dict[str, Any]]] = {
         {"bb_period": p, "std_mult": m}
         for p in [15, 20, 25]
         for m in [1.8, 2.0, 2.3]
+    ],
+    "ai_decision": [
+        {"entry_score_threshold": th, "sl_atr_mult": sl, "tp_atr_mult": tp}
+        for th in [2, 3]
+        for sl, tp in [(1.4, 2.5), (1.6, 2.8), (2.0, 3.5)]
     ],
 }
 

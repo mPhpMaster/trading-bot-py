@@ -357,6 +357,24 @@ class CapitalApiBroker(BaseBroker):
             max_leverage=30.0,
         )
 
+    async def verify_connection(self, symbol: str = "EURUSD") -> dict[str, Any]:
+        sym = "EURUSD" if symbol.upper() == "BTCUSDT" else symbol.upper()
+        report = await super().verify_connection(symbol=sym)
+        if self.mode != BrokerMode.PAPER:
+            report["checks"].append(
+                {
+                    "id": "session_token",
+                    "ok": bool(self._cst and self._security_token),
+                    "detail": (
+                        "CST & X-SECURITY-TOKEN active (auto-refresh every 9 min before 10m timeout)."
+                        if (self._cst and self._security_token)
+                        else "Missing CST/X-SECURITY-TOKEN — enter Capital.com Demo API key, email & password."
+                    ),
+                }
+            )
+            report["overall_ok"] = all(c["ok"] for c in report["checks"])
+        return report
+
     def get_info(self) -> BrokerInfo:
         return BrokerInfo(
             id=self.broker_id,

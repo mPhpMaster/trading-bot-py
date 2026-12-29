@@ -100,6 +100,34 @@ export function formatUserError(err: unknown, lang: 'ar' | 'en'): string {
     )
   }
 
+  // API Auth Token required (VPS security)
+  if (lower.includes('api authentication token required') || lower.includes('http 401')) {
+    return t(
+      'هذا السيرفر محمي برمز أمان (API_AUTH_TOKEN) — افتح «الإعدادات ← AI والأمان» وأدخل الرمز للمتابعة.',
+      'This server requires an API Auth Token — open Settings → AI & Security and enter your token.'
+    )
+  }
+
+  // Binance filter / API key errors
+  if (lower.includes('binance error (-2015)') || lower.includes('invalid api-key')) {
+    return t(
+      'مفتاح Binance API غير صالح أو لا يمتلك صلاحية التداول (تأكد أنك تستخدم مفاتيح testnet.binance.vision لوضع Testnet).',
+      'Invalid Binance API key or missing trading permission (make sure you use testnet.binance.vision keys for Testnet).'
+    )
+  }
+  if (lower.includes('binance error (-1013)') || lower.includes('lot_size') || lower.includes('notional')) {
+    return t(
+      'الكمية أو قيمة الصفقة تخالف فلاتر Binance (الحد الأدنى minQty أو minNotional) — جرّب زيادة الكمية قليلاً.',
+      'Order quantity or value violates Binance LOT_SIZE / NOTIONAL filters — try increasing the quantity.'
+    )
+  }
+  if (lower.includes('binance error (-2010)') || lower.includes('account has insufficient balance')) {
+    return t(
+      'رصيد حساب Binance غير كافٍ لتنفيذ هذا الأمر — قلّل الكمية أو تحقق من الرصيد المتاح في الحساب.',
+      'Insufficient Binance account balance for this order — reduce quantity or check available balance.'
+    )
+  }
+
   // Raw HTTP 500 fallback
   if (lower === 'http 500' || lower.includes('internal server error')) {
     return t(

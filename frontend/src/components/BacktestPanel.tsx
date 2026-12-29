@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
-import { AlertCircle, BarChart3, Play, Sparkles, X } from 'lucide-react'
+import { AlertCircle, BarChart3, Download, Play, Sparkles, X } from 'lucide-react'
 import { BacktestResponse, OptimizeResultRow, StrategyInfo, api } from '../api/client'
+import { downloadCsv } from '../utils/csv'
 import { formatUserError } from '../utils/errors'
 import { usePersistedState } from '../utils/usePersistedState'
 import { DeskTheme } from './CommandCenter'
@@ -77,6 +78,72 @@ export const BacktestPanel: React.FC<Props> = ({ strategies, lang, theme }) => {
     } finally {
       setOptimizing(false)
     }
+  }
+
+  const exportTradesCsv = () => {
+    if (!data) return
+    downloadCsv(
+      `backtest_trades_${data.result.strategy_id}_${data.result.symbol}_${data.result.interval}.csv`,
+      [
+        'Side',
+        'Entry Time',
+        'Exit Time',
+        'Entry Price',
+        'Exit Price',
+        'Quantity',
+        'Gross PnL',
+        'Fees',
+        'Net PnL',
+        'Exit Reason',
+      ],
+      data.result.trades.map((tr) => [
+        tr.side,
+        new Date(tr.entry_time).toISOString(),
+        new Date(tr.exit_time).toISOString(),
+        tr.entry_price,
+        tr.exit_price,
+        tr.quantity,
+        tr.gross_pnl,
+        tr.fees,
+        tr.net_pnl,
+        tr.exit_reason,
+      ])
+    )
+  }
+
+  const exportComparisonCsv = () => {
+    if (!data) return
+    downloadCsv(
+      `backtest_comparison_${data.result.strategy_id}_${data.result.symbol}.csv`,
+      [
+        'Broker',
+        'Supports Short',
+        'Taker Fee %',
+        'Spread (bps)',
+        'Total Fees',
+        'Total Trades',
+        'Win Rate %',
+        'Max Drawdown %',
+        'Sharpe Ratio',
+        'Final Equity',
+        'Net Profit',
+        'Return %',
+      ],
+      data.comparison.map((row) => [
+        row.broker_name,
+        row.supports_short,
+        row.taker_fee_pct,
+        row.spread_bps,
+        row.total_fees,
+        row.total_trades,
+        row.win_rate_pct,
+        row.max_drawdown_pct,
+        row.sharpe_ratio,
+        row.final_equity,
+        row.net_profit,
+        row.return_pct,
+      ])
+    )
   }
 
   const eqPath = (() => {
@@ -326,11 +393,38 @@ export const BacktestPanel: React.FC<Props> = ({ strategies, lang, theme }) => {
             ))}
           </div>
 
-          {/* Equity Curve */}
+          {/* Equity Curve + CSV Export Bar */}
           <div className={`p-5 ${cardCls}`}>
-            <h3 className="text-sm font-semibold text-white">
-              {t('منحنى نمو رأس المال (Equity Curve)', 'Equity Curve')}
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-white">
+                {t('منحنى نمو رأس المال (Equity Curve)', 'Equity Curve')}
+              </h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={exportTradesCsv}
+                  disabled={data.result.trades.length === 0}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-40"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {t('تصدير الصفقات CSV', 'Trades CSV')} ({data.result.trades.length})
+                </button>
+                <button
+                  onClick={exportComparisonCsv}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a344d] bg-[#171d2c] px-2.5 py-1 text-xs font-medium text-slate-200 hover:text-white"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {t('تصدير المقارنة CSV', 'Comparison CSV')}
+                </button>
+                <a
+                  href={api.getBacktestHistoryCsvUrl()}
+                  download="backtest_history.csv"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a344d] bg-[#171d2c] px-2.5 py-1 text-xs font-medium text-slate-300 hover:text-white"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {t('كل السجل CSV', 'History CSV')}
+                </a>
+              </div>
+            </div>
             <div className="mt-3 h-44 w-full" dir="ltr">
               <svg direction="ltr" viewBox="0 0 640 170" className="h-full w-full">
                 <path

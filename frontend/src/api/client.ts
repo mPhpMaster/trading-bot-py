@@ -79,6 +79,29 @@ export interface NotificationSettings {
   notify_on_risk_lock: boolean
 }
 
+export interface AiSettings {
+  enabled: boolean
+  provider: 'gemini' | 'openai_compatible' | string
+  model: string
+  api_key_set: boolean
+  base_url: string
+  min_confidence: number
+}
+
+export interface BrokerVerifyCheck {
+  id: string
+  ok: boolean
+  detail: string
+}
+
+export interface BrokerVerifyReport {
+  broker_id: string
+  mode: string
+  symbol: string
+  overall_ok: boolean
+  checks: BrokerVerifyCheck[]
+}
+
 export interface OptimizeResultRow {
   params: Record<string, number>
   return_pct: number
@@ -256,10 +279,34 @@ export interface CommandCenterOverview {
 }
 
 const API_BASE = '/api'
+export const API_TOKEN_STORAGE_KEY = 'mbtb_api_token'
+
+export function getSavedApiToken(): string {
+  try {
+    return localStorage.getItem(API_TOKEN_STORAGE_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+export function setSavedApiToken(token: string): void {
+  try {
+    const trimmed = token.trim()
+    if (trimmed) {
+      localStorage.setItem(API_TOKEN_STORAGE_KEY, trimmed)
+    } else {
+      localStorage.removeItem(API_TOKEN_STORAGE_KEY)
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const token = getSavedApiToken()
+  const authHeaders: Record<string, string> = token ? { 'X-API-Key': token } : {}
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...(options?.headers || {}) },
+    headers: { 'Content-Type': 'application/json', ...authHeaders, ...(options?.headers || {}) },
     ...options,
   })
   if (!res.ok) {
@@ -293,6 +340,28 @@ export const api = {
   disconnectBroker: (brokerId: string) =>
     request<{ broker: BrokerInfo }>(`/brokers/${brokerId}/disconnect`, {
       method: 'POST',
+    }),
+
+  verifyBroker: (brokerId: string, symbol?: string) =>
+    request<{ report: BrokerVerifyReport; broker: BrokerInfo }>(`/brokers/${brokerId}/verify`, {
+      method: 'POST',
+      body: JSON.stringify(symbol ? { symbol } : {}),
+    }),
+
+  placeOcoOrder: (
+    brokerId: string,
+    payload: {
+      symbol: string
+      side: 'BUY' | 'SELL'
+      quantity: number
+      take_profit: number
+      stop_loss: number
+      stop_limit_price?: number
+    }
+  ) =>
+    request<{ oco: Record<string, unknown> }>(`/brokers/${brokerId}/oco`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 
   getAccount: (brokerId: string) =>
@@ -449,6 +518,25 @@ export const api = {
     }),
 
   testNotification: () => request<{ sent: boolean; channels?: Record<string, string> }>('/notifications/test', { method: 'POST' }),
+
+  getAiSettings: () => request<{ ai: AiSettings }>('/settings/ai'),
+
+  updateAiSettings: (payload: Record<string, unknown>) =>
+    request<{ ai: AiSettings }>('/settings/ai', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  testAiSettings: () =>
+    request<{ ok: boolean; provider?: string; model?: string; reply?: Record<string, unknown> }>(
+      '/settings/ai/test',
+      { method: 'POST' }
+    ),
+
+  getOrdersCsvUrl: (brokerId?: string) =>
+    `${API_BASE}/export/orders.csv${brokerId ? `?broker_id=${encodeURIComponent(brokerId)}` : ''}`,
+
+  getBacktestHistoryCsvUrl: () => `${API_BASE}/export/backtest-history.csv`,
 
   getCommandCenterOverview: (brokerId = 'paper', timeframe = '1D', activityWindow = '30m') =>
     request<CommandCenterOverview>(

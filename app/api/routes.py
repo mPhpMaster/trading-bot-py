@@ -1,14 +1,19 @@
 from __future__ import annotations
 
 import asyncio
+import csv
+import io
+import json
 from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.analytics.service import build_command_center_overview
 from app.backtesting.engine import BacktestEngine
-from app.models import OrderRequest
+from app.brokers.binance.spot import BinanceSpotBroker
+from app.models import OrderRequest, OrderSide
 from app.risk.manager import RiskConfig, estimate_trading_costs
 from app.strategies.registry import DEFAULT_OPTIMIZATION_GRIDS, get_strategy, list_strategies
 
@@ -100,6 +105,28 @@ class BacktestOptimizeRequest(BaseModel):
     risk_per_trade_pct: float = Field(default=1.5, gt=0.1, le=20.0)
 
 
+class BrokerVerifyRequest(BaseModel):
+    symbol: str = "BTCUSDT"
+
+
+class OcoOrderRequest(BaseModel):
+    symbol: str = "BTCUSDT"
+    side: OrderSide = OrderSide.SELL
+    quantity: float = Field(..., gt=0)
+    take_profit: float = Field(..., gt=0)
+    stop_loss: float = Field(..., gt=0)
+    stop_limit_price: Optional[float] = Field(default=None, gt=0)
+
+
+class AiSettingsRequest(BaseModel):
+    enabled: Optional[bool] = None
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    api_key: Optional[str] = None
+    base_url: Optional[str] = None
+    min_confidence: Optional[float] = Field(default=None, ge=0.1, le=1.0)
+
+
 def _clean_err(exc: Exception) -> str:
     """Extract clean error text without Python KeyError wrapping quotes."""
     if exc.args:
@@ -163,6 +190,58 @@ async def disconnect_broker(broker_id: str, request: Request) -> dict[str, Any]:
 
     await broker.disconnect()
     return {"broker": broker.get_info().model_dump(mode="json")}
+
+
+@router.post("/brokers/{broker_id}/verify")
+async def verify_broker(
+    broker_id: str,
+    request: Request,
+    payload: Optional[BrokerVerifyRequest] = None,
+) -> dict[str, Any]:
+    registry = request.app.state.registry
+    try:
+        broker = registry.get(broker_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=_clean_err(exc)) from exc
+
+    sym = payload.symbol if payload else "BTCUSDT"
+    report = await broker.verify_connection(symbol=sym)
+    return {
+        "report": report,
+        "broker": broker.get_info().model_dump(mode="json"),
+    }
+
+
+@router.post("/brokers/{broker_id}/oco")
+async def create_oco_order(
+    broker_id: str,
+    payload: OcoOrderRequest,
+    request: Request,
+) -> dict[str, Any]:
+    registry = request.app.state.registry
+    try:
+        broker = registry.get(broker_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=_clean_err(exc)) from exc
+
+    if not isinstance(broker, BinanceSpotBroker):
+        raise HTTPException(
+            status_code=400,
+            detail="Native Spot OCO orders are supported on the Binance Spot broker.",
+        )
+    try:
+        oco = await broker.place_oco_order(
+            symbol=payload.symbol,
+            side=payload.side,
+            quantity=payload.quantity,
+            take_profit=payload.take_profit,
+            stop_loss=payload.stop_loss,
+            stop_limit_price=payload.stop_limit_price,
+        )
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(status_code=400, detail=_clean_err(exc)) from exc
+    registry.persist_state(request.app.state.store)
+    return {"oco": oco}
 
 
 @router.get("/brokers/{broker_id}/account")
@@ -530,6 +609,131 @@ async def test_notification(request: Request) -> dict[str, Any]:
             detail=res.get("reason") or "Failed to send test alert. Check webhook/bot token.",
         )
     return res
+
+
+@router.get("/settings/ai")
+async def get_ai_settings(request: Request) -> dict[str, Any]:
+    return {"ai": request.app.state.ai_advisor.get_public_config()}
+
+
+@router.put("/settings/ai")
+async def update_ai_settings(payload: AiSettingsRequest, request: Request) -> dict[str, Any]:
+    updated = request.app.state.ai_advisor.update_config(payload.model_dump(exclude_none=True))
+    return {"ai": updated}
+
+
+@router.post("/settings/ai/test")
+async def test_ai_settings(request: Request) -> dict[str, Any]:
+    res = await request.app.state.ai_advisor.test_connection()
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("reason") or "AI connection test failed.")
+    return res
+
+
+@router.get("/export/orders.csv")
+async def export_orders_csv(
+    request: Request,
+    broker_id: Optional[str] = None,
+    limit: int = 1000,
+) -> Response:
+    orders = request.app.state.store.list_orders(limit=min(limit, 5000), broker=broker_id)
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "id",
+            "created_at",
+            "broker",
+            "symbol",
+            "side",
+            "order_type",
+            "quantity",
+            "price",
+            "commission",
+            "status",
+            "realized_pnl",
+            "exit_reason",
+            "oco_order_list_id",
+        ]
+    )
+    for row in orders:
+        raw: dict[str, Any] = {}
+        try:
+            parsed = json.loads(row.get("raw_json") or "{}")
+            if isinstance(parsed, dict):
+                raw = parsed
+        except Exception:
+            pass
+        writer.writerow(
+            [
+                row.get("id", ""),
+                row.get("created_at", ""),
+                row.get("broker", ""),
+                row.get("symbol", ""),
+                row.get("side", ""),
+                row.get("order_type", ""),
+                row.get("quantity", 0),
+                row.get("price", 0),
+                row.get("commission", 0),
+                row.get("status", ""),
+                raw.get("realized_pnl", ""),
+                raw.get("exit_reason", ""),
+                raw.get("oco_order_list_id", ""),
+            ]
+        )
+    filename = f"trades_{broker_id or 'all'}.csv"
+    return Response(
+        content=buf.getvalue().encode("utf-8-sig"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/export/backtest-history.csv")
+async def export_backtest_history_csv(request: Request, limit: int = 200) -> Response:
+    runs = request.app.state.store.list_backtest_runs(limit=min(limit, 1000))
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "id",
+            "created_at",
+            "broker",
+            "strategy",
+            "symbol",
+            "interval",
+            "initial_capital",
+            "final_equity",
+            "return_pct",
+            "total_fees",
+            "total_trades",
+            "win_rate_pct",
+            "max_drawdown_pct",
+        ]
+    )
+    for run in runs:
+        writer.writerow(
+            [
+                run.get("id", ""),
+                run.get("created_at", ""),
+                run.get("broker", ""),
+                run.get("strategy", ""),
+                run.get("symbol", ""),
+                run.get("interval", ""),
+                run.get("initial_capital", 0),
+                run.get("final_equity", 0),
+                run.get("return_pct", 0),
+                run.get("total_fees", 0),
+                run.get("total_trades", 0),
+                run.get("win_rate_pct", 0),
+                run.get("max_drawdown_pct", 0),
+            ]
+        )
+    return Response(
+        content=buf.getvalue().encode("utf-8-sig"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="backtest_history.csv"'},
+    )
 
 
 @router.post("/bot/start-all")

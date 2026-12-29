@@ -1,6 +1,13 @@
 import React, { useEffect, useState } from 'react'
-import { AlertCircle, Bell, CheckCircle2, Send, Shield, X } from 'lucide-react'
-import { NotificationSettings, RiskSettings, api } from '../api/client'
+import { AlertCircle, Bell, Brain, CheckCircle2, KeyRound, Send, Shield, X } from 'lucide-react'
+import {
+  AiSettings,
+  NotificationSettings,
+  RiskSettings,
+  api,
+  getSavedApiToken,
+  setSavedApiToken,
+} from '../api/client'
 import { formatUserError } from '../utils/errors'
 import { DeskTheme } from './CommandCenter'
 
@@ -13,7 +20,7 @@ interface Props {
 }
 
 export const SettingsModal: React.FC<Props> = ({ open, onClose, onSaved, lang, theme }) => {
-  const [section, setSection] = useState<'risk' | 'alerts'>('risk')
+  const [section, setSection] = useState<'risk' | 'alerts' | 'ai'>('risk')
   const [risk, setRisk] = useState<RiskSettings>({
     risk_per_trade_pct: 1.0,
     max_position_pct: 25.0,
@@ -29,6 +36,16 @@ export const SettingsModal: React.FC<Props> = ({ open, onClose, onSaved, lang, t
   const [notifySlTp, setNotifySlTp] = useState(true)
   const [notifyLock, setNotifyLock] = useState(true)
 
+  // AI & Security state
+  const [aiCfg, setAiCfg] = useState<AiSettings | null>(null)
+  const [aiEnabled, setAiEnabled] = useState(false)
+  const [aiProvider, setAiProvider] = useState('gemini')
+  const [aiModel, setAiModel] = useState('gemini-2.0-flash')
+  const [aiKey, setAiKey] = useState('')
+  const [aiBaseUrl, setAiBaseUrl] = useState('')
+  const [aiMinConf, setAiMinConf] = useState(0.6)
+  const [apiAuthToken, setApiAuthToken] = useState('')
+
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const [statusMsg, setStatusMsg] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null)
@@ -39,9 +56,14 @@ export const SettingsModal: React.FC<Props> = ({ open, onClose, onSaved, lang, t
   useEffect(() => {
     if (!open) return
     setStatusMsg(null)
+    setApiAuthToken(getSavedApiToken())
     void (async () => {
       try {
-        const [rRes, nRes] = await Promise.all([api.getRiskSettings(), api.getNotificationSettings()])
+        const [rRes, nRes, aRes] = await Promise.all([
+          api.getRiskSettings(),
+          api.getNotificationSettings(),
+          api.getAiSettings(),
+        ])
         setRisk(rRes.risk)
         setNotif(nRes.notifications)
         setEnabled(nRes.notifications.enabled)
@@ -49,6 +71,13 @@ export const SettingsModal: React.FC<Props> = ({ open, onClose, onSaved, lang, t
         setNotifyOrder(nRes.notifications.notify_on_order)
         setNotifySlTp(nRes.notifications.notify_on_sl_tp)
         setNotifyLock(nRes.notifications.notify_on_risk_lock)
+
+        setAiCfg(aRes.ai)
+        setAiEnabled(aRes.ai.enabled)
+        setAiProvider(aRes.ai.provider || 'gemini')
+        setAiModel(aRes.ai.model || 'gemini-2.0-flash')
+        setAiBaseUrl(aRes.ai.base_url || '')
+        setAiMinConf(aRes.ai.min_confidence ?? 0.6)
       } catch (err) {
         setStatusMsg({ tone: 'err', text: formatUserError(err, lang) })
       }
@@ -121,10 +150,69 @@ export const SettingsModal: React.FC<Props> = ({ open, onClose, onSaved, lang, t
     }
   }
 
+  const saveAiAndSecurity = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSaving(true)
+    setStatusMsg(null)
+    try {
+      setSavedApiToken(apiAuthToken)
+      const payload: Record<string, unknown> = {
+        enabled: aiEnabled,
+        provider: aiProvider,
+        model: aiModel.trim() || 'gemini-2.0-flash',
+        base_url: aiBaseUrl.trim(),
+        min_confidence: aiMinConf,
+      }
+      if (aiKey.trim()) payload.api_key = aiKey.trim()
+      const res = await api.updateAiSettings(payload)
+      setAiCfg(res.ai)
+      setAiKey('')
+      setStatusMsg({
+        tone: 'ok',
+        text: t(
+          'تم حفظ إعدادات الذكاء الاصطناعي ورمز أمان الـ API بنجاح.',
+          'AI Decision Strategy & API Auth Token settings saved.'
+        ),
+      })
+    } catch (err) {
+      setStatusMsg({ tone: 'err', text: formatUserError(err, lang) })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const testAi = async () => {
+    setTesting(true)
+    setStatusMsg(null)
+    try {
+      const res = await api.testAiSettings()
+      setStatusMsg({
+        tone: 'ok',
+        text: t(
+          `اتصال الذكاء الاصطناعي ناجح (${res.provider} / ${res.model}).`,
+          `AI provider connected (${res.provider} / ${res.model}).`
+        ),
+      })
+    } catch (err) {
+      setStatusMsg({ tone: 'err', text: formatUserError(err, lang) })
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  const tabBtnCls = (active: boolean) =>
+    `flex flex-1 items-center justify-center gap-1.5 rounded-md py-1.5 font-medium transition ${
+      active
+        ? isTerminal
+          ? 'bg-[#ffbd59] font-bold text-[#151515]'
+          : 'bg-emerald-500 font-semibold text-slate-950'
+        : 'text-slate-400 hover:text-white'
+    }`
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
       <div
-        className={`w-full max-w-lg border p-5 shadow-2xl ${
+        className={`w-full max-w-xl border p-5 shadow-2xl ${
           isTerminal
             ? 'rounded border-[#34383c] bg-[#141719]'
             : 'rounded-2xl border-[#2a344d] bg-[#111622]'
@@ -132,7 +220,7 @@ export const SettingsModal: React.FC<Props> = ({ open, onClose, onSaved, lang, t
       >
         <div className="flex items-center justify-between border-b border-white/10 pb-3">
           <h3 className="text-sm font-bold text-white">
-            {t('إعدادات المخاطر والتنبيهات', 'Risk & Alert Settings')}
+            {t('إعدادات المخاطر والتنبيهات والذكاء الاصطناعي', 'Risk, Alerts, AI & Security Settings')}
           </h3>
           <button onClick={onClose} className="rounded p-1 text-slate-400 hover:bg-white/5 hover:text-white">
             <X className="h-4 w-4" />
@@ -145,32 +233,30 @@ export const SettingsModal: React.FC<Props> = ({ open, onClose, onSaved, lang, t
               setSection('risk')
               setStatusMsg(null)
             }}
-            className={`flex flex-1 items-center justify-center gap-1.5 rounded-md py-1.5 font-medium transition ${
-              section === 'risk'
-                ? isTerminal
-                  ? 'bg-[#ffbd59] font-bold text-[#151515]'
-                  : 'bg-emerald-500 font-semibold text-slate-950'
-                : 'text-slate-400 hover:text-white'
-            }`}
+            className={tabBtnCls(section === 'risk')}
           >
             <Shield className="h-3.5 w-3.5" />
-            {t('إدارة المخاطر (Risk)', 'Risk Manager')}
+            {t('المخاطر (Risk)', 'Risk')}
           </button>
           <button
             onClick={() => {
               setSection('alerts')
               setStatusMsg(null)
             }}
-            className={`flex flex-1 items-center justify-center gap-1.5 rounded-md py-1.5 font-medium transition ${
-              section === 'alerts'
-                ? isTerminal
-                  ? 'bg-[#ffbd59] font-bold text-[#151515]'
-                  : 'bg-emerald-500 font-semibold text-slate-950'
-                : 'text-slate-400 hover:text-white'
-            }`}
+            className={tabBtnCls(section === 'alerts')}
           >
             <Bell className="h-3.5 w-3.5" />
-            {t('تنبيهات Telegram / Discord', 'Telegram & Discord')}
+            {t('التنبيهات', 'Alerts')}
+          </button>
+          <button
+            onClick={() => {
+              setSection('ai')
+              setStatusMsg(null)
+            }}
+            className={tabBtnCls(section === 'ai')}
+          >
+            <Brain className="h-3.5 w-3.5" />
+            {t('AI والأمان', 'AI & Security')}
           </button>
         </div>
 
@@ -191,7 +277,7 @@ export const SettingsModal: React.FC<Props> = ({ open, onClose, onSaved, lang, t
           </div>
         )}
 
-        {section === 'risk' ? (
+        {section === 'risk' && (
           <form onSubmit={saveRisk} className="mt-4 space-y-3.5">
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -264,7 +350,9 @@ export const SettingsModal: React.FC<Props> = ({ open, onClose, onSaved, lang, t
               </button>
             </div>
           </form>
-        ) : (
+        )}
+
+        {section === 'alerts' && (
           <form onSubmit={saveAlerts} className="mt-4 space-y-3">
             <label className="flex items-center justify-between rounded-lg border border-white/10 bg-[#0b0e14] px-3 py-2 text-xs">
               <span className="font-medium text-white">{t('تفعيل إرسال التنبيهات التلقائية', 'Enable Automated Alerts')}</span>
@@ -357,6 +445,145 @@ export const SettingsModal: React.FC<Props> = ({ open, onClose, onSaved, lang, t
                   }`}
                 >
                   {saving ? '...' : t('حفظ التنبيهات', 'Save Alerts')}
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
+
+        {section === 'ai' && (
+          <form onSubmit={saveAiAndSecurity} className="mt-4 space-y-3">
+            <label className="flex items-center justify-between rounded-lg border border-white/10 bg-[#0b0e14] px-3 py-2 text-xs">
+              <div>
+                <div className="font-medium text-white">
+                  {t('تفعيل قرارات LLM الحية لاستراتيجية AI Decision', 'Enable Live LLM Calls for AI Decision Strategy')}
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  {t(
+                    'بدون تفعيلها تعمل الاستراتيجية بنظام التحليل الكمي متعدد العوامل مجاناً.',
+                    'When off, AI Decision runs free deterministic multi-factor scoring.'
+                  )}
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={aiEnabled}
+                onChange={(e) => setAiEnabled(e.target.checked)}
+                className="h-4 w-4 accent-emerald-500"
+              />
+            </label>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div>
+                <label className="text-xs text-slate-400">{t('المزود (Provider)', 'Provider')}</label>
+                <select
+                  value={aiProvider}
+                  onChange={(e) => {
+                    const p = e.target.value
+                    setAiProvider(p)
+                    if (p === 'gemini' && aiModel.startsWith('gpt')) setAiModel('gemini-2.0-flash')
+                    if (p === 'openai_compatible' && aiModel.startsWith('gemini')) setAiModel('gpt-4o-mini')
+                  }}
+                  className="mt-1 w-full rounded-lg border border-[#2a344d] bg-[#0b0e14] px-3 py-2 text-xs text-white"
+                >
+                  <option value="gemini">Google Gemini API</option>
+                  <option value="openai_compatible">OpenAI / Jev / Custom Compatible</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-xs text-slate-400">{t('النموذج (Model)', 'Model')}</label>
+                <input
+                  type="text"
+                  value={aiModel}
+                  onChange={(e) => setAiModel(e.target.value)}
+                  placeholder="gemini-2.0-flash"
+                  className="mt-1 w-full rounded-lg border border-[#2a344d] bg-[#0b0e14] px-3 py-2 font-mono text-xs text-white"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div>
+                <label className="text-xs text-slate-400">
+                  AI API Key {aiCfg?.api_key_set ? '✓' : ''}
+                </label>
+                <input
+                  type="password"
+                  value={aiKey}
+                  onChange={(e) => setAiKey(e.target.value)}
+                  placeholder={aiCfg?.api_key_set ? '•••••••• (Saved)' : 'AIza... / sk-...'}
+                  className="mt-1 w-full rounded-lg border border-[#2a344d] bg-[#0b0e14] px-3 py-2 font-mono text-xs text-white"
+                />
+              </div>
+              <div>
+                <label className="text-xs text-slate-400">{t('أدنى ثقة للدخول (0.1 - 1.0)', 'Min Confidence')}</label>
+                <input
+                  type="number"
+                  step="0.05"
+                  min={0.1}
+                  max={1.0}
+                  value={aiMinConf}
+                  onChange={(e) => setAiMinConf(Number(e.target.value))}
+                  className="mt-1 w-full rounded-lg border border-[#2a344d] bg-[#0b0e14] px-3 py-2 font-mono text-xs text-white"
+                />
+              </div>
+            </div>
+
+            {aiProvider === 'openai_compatible' && (
+              <div>
+                <label className="text-xs text-slate-400">{t('رابط API المخصص (اختياري)', 'Custom Base URL (Optional)')}</label>
+                <input
+                  type="text"
+                  value={aiBaseUrl}
+                  onChange={(e) => setAiBaseUrl(e.target.value)}
+                  placeholder="https://api.openai.com/v1"
+                  className="mt-1 w-full rounded-lg border border-[#2a344d] bg-[#0b0e14] px-3 py-2 font-mono text-xs text-white"
+                />
+              </div>
+            )}
+
+            <div className="border-t border-white/10 pt-3">
+              <label className="flex items-center gap-1.5 text-xs font-medium text-slate-300">
+                <KeyRound className="h-3.5 w-3.5 text-amber-300" />
+                {t('رمز حماية الـ API للسيرفر (API_AUTH_TOKEN - لـ VPS)', 'Server API Auth Token (for VPS deployment)')}
+              </label>
+              <input
+                type="password"
+                value={apiAuthToken}
+                onChange={(e) => setApiAuthToken(e.target.value)}
+                placeholder={t('اتركه فارغاً للتشغيل المحلي بدون قفل', 'Leave blank for local dev without auth lock')}
+                className="mt-1 w-full rounded-lg border border-[#2a344d] bg-[#0b0e14] px-3 py-2 font-mono text-xs text-white"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+              <button
+                type="button"
+                disabled={testing}
+                onClick={() => void testAi()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a344d] bg-[#171d2c] px-3 py-2 text-xs text-slate-200 hover:text-white"
+              >
+                <Brain className="h-3.5 w-3.5" />
+                {testing ? '...' : t('اختبار اتصال AI', 'Test AI')}
+              </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="rounded-lg border border-[#2a344d] px-4 py-2 text-xs text-slate-300"
+                >
+                  {t('إغلاق', 'Close')}
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className={`rounded-lg px-4 py-2 text-xs font-bold ${
+                    isTerminal
+                      ? 'bg-[#ffbd59] text-[#151515] hover:bg-[#ffca75]'
+                      : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                  }`}
+                >
+                  {saving ? '...' : t('حفظ AI والأمان', 'Save AI & Security')}
                 </button>
               </div>
             </div>
