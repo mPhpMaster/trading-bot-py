@@ -1,25 +1,13 @@
-<#
-.SYNOPSIS
-    Multi-Broker Trading Bot manager for Windows PowerShell.
-.DESCRIPTION
-    Start, stop, restart, inspect status, or tail logs for Backend (FastAPI :8000)
-    and Frontend (Vite :5173).
-.EXAMPLE
-    .\bot.ps1 start
-    .\bot.ps1 stop
-    .\bot.ps1 restart
-    .\bot.ps1 status
-    .\bot.ps1 logs
-#>
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("start", "stop", "restart", "status", "logs", "help")]
-    [string]$Action = "help"
+    [ValidateSet("start", "stop", "restart", "status", "logs")]
+    [string]$Action = "status"
 )
 
 $ErrorActionPreference = "Stop"
 
-$RootDir     = Split-Path -Parent $MyInvocation.MyCommand.Path
+$ScriptDir   = Split-Path -Parent $MyInvocation.MyCommand.Path
+$RootDir     = Split-Path -Parent $ScriptDir
 $FrontendDir = Join-Path $RootDir "frontend"
 $RunDir      = Join-Path $RootDir ".run"
 $BackendPid  = Join-Path $RunDir "backend.pid"
@@ -91,7 +79,6 @@ function Stop-ServiceClean([string]$Name, [string]$PidFile, [int]$Port) {
 function Start-All {
     Ensure-RunDir
 
-    # 1. Backend
     $existingBack = Get-ListeningPid $BackendPort
     if ($existingBack) {
         Write-Host "[INFO]  Backend already running on http://127.0.0.1:$BackendPort (PID $existingBack)." -ForegroundColor Cyan
@@ -109,7 +96,6 @@ function Start-All {
         Write-Host "[START] Backend started on http://127.0.0.1:$BackendPort (PID $($proc.Id))." -ForegroundColor Green
     }
 
-    # 2. Frontend
     $existingFront = Get-ListeningPid $FrontendPort
     if ($existingFront) {
         Write-Host "[INFO]  Frontend already running on http://127.0.0.1:$FrontendPort (PID $existingFront)." -ForegroundColor Cyan
@@ -127,7 +113,6 @@ function Start-All {
         Write-Host "[START] Frontend started on http://127.0.0.1:$FrontendPort (PID $($proc.Id))." -ForegroundColor Green
     }
 
-    # Quick health check wait (up to 6s)
     $healthy = $false
     for ($i = 0; $i -lt 12; $i++) {
         Start-Sleep -Milliseconds 500
@@ -139,7 +124,7 @@ function Start-All {
     if ($healthy) {
         Write-Host "[READY] Dashboard: http://127.0.0.1:$FrontendPort | API Docs: http://127.0.0.1:$BackendPort/docs" -ForegroundColor Green
     } else {
-        Write-Host "[WARN]  Services launched; check logs with: .\bot.ps1 logs" -ForegroundColor Yellow
+        Write-Host "[WARN]  Services launched; check logs in .run\" -ForegroundColor Yellow
     }
 }
 
@@ -179,8 +164,4 @@ switch ($Action) {
     "restart" { Stop-All; Start-Sleep -Seconds 1; Start-All }
     "status"  { Show-Status }
     "logs"    { Show-Logs }
-    default   {
-        Write-Host "Usage: .\bot.ps1 {start|stop|restart|status|logs}" -ForegroundColor Cyan
-        Show-Status
-    }
 }

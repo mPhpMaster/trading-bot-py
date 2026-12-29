@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FRONTEND_DIR="$ROOT_DIR/frontend"
 RUN_DIR="$ROOT_DIR/.run"
 BACKEND_PID_FILE="$RUN_DIR/backend.pid"
@@ -116,7 +116,6 @@ start_all() {
     echo "[START] Frontend started on http://127.0.0.1:${FRONTEND_PORT} (PID $(read_pid "$FRONTEND_PID_FILE"))."
   fi
 
-  # Wait up to 6s for backend /api/health
   if command -v curl >/dev/null 2>&1; then
     for _ in {1..12}; do
       if curl -fsS "http://127.0.0.1:${BACKEND_PORT}/api/health" >/dev/null 2>&1; then
@@ -126,7 +125,7 @@ start_all() {
       sleep 0.5
     done
   fi
-  echo "[INFO]  Services launched. Check logs with: ./bot.sh logs"
+  echo "[INFO]  Services launched. Check logs in .run/"
 }
 
 stop_all() {
@@ -151,22 +150,13 @@ show_status() {
   fi
 }
 
-show_logs() {
-  echo "=== Backend Logs (last 30 lines) ==="
-  [[ -f "$BACKEND_LOG" ]] && tail -n 30 "$BACKEND_LOG" || echo "(no backend logs yet)"
-  echo ""
-  echo "=== Frontend Logs (last 30 lines) ==="
-  [[ -f "$FRONTEND_LOG" ]] && tail -n 30 "$FRONTEND_LOG" || echo "(no frontend logs yet)"
-}
-
-case "${1:-help}" in
+case "${1:-status}" in
   start)   start_all ;;
   stop)    stop_all ;;
   restart) stop_all; sleep 1; start_all ;;
   status)  show_status ;;
-  logs)    show_logs ;;
   *)
-    echo "Usage: ./bot.sh {start|stop|restart|status|logs}"
-    show_status
+    echo "Usage: scripts/bot.sh {start|stop|restart|status}"
+    exit 1
     ;;
 esac
