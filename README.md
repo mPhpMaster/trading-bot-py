@@ -41,6 +41,30 @@ trading-bot/
 
 ## التشغيل المحلي (Local Development)
 
+### تشغيل سريع عبر السكربتات (Start / Stop / Restart / Status / Logs)
+
+- **Windows PowerShell:**
+  ```powershell
+  .\bot.ps1 start      # تشغيل Backend (:8000) و Frontend (:5173)
+  .\bot.ps1 status     # عرض حالة الخادمين
+  .\bot.ps1 restart    # إعادة التشغيل
+  .\bot.ps1 logs       # عرض آخر السجلات
+  .\bot.ps1 stop       # إيقاف المشروع بالكامل
+  ```
+- **Windows CMD (أو النقر المزدوج لقائمة تفاعلية):**
+  ```cmd
+  bot.bat start
+  bot.bat restart
+  bot.bat stop
+  ```
+- **Linux / macOS / Git Bash:**
+  ```bash
+  chmod +x bot.sh
+  ./bot.sh start
+  ./bot.sh restart
+  ./bot.sh stop
+  ```
+
 ### 1. Backend (FastAPI)
 
 ```powershell
