@@ -420,7 +420,16 @@ export const api = {
       body: JSON.stringify(sleeveId ? { sleeve_id: sleeveId } : {}),
     }),
 
-  emergencyStop: () => request<{ stopped: boolean; status: BotStatus }>('/bot/emergency-stop', { method: 'POST' }),
+  startAllBots: (brokerId = 'paper', interval = '15m') =>
+    request<{ started_count: number; started: string[]; status: BotStatus }>('/bot/start-all', {
+      method: 'POST',
+      body: JSON.stringify({ broker_id: brokerId, interval }),
+    }),
+
+  emergencyStop: () =>
+    request<{ stopped: boolean; stopped_count: number; status: BotStatus }>('/bot/emergency-stop', {
+      method: 'POST',
+    }),
 
   getRiskSettings: () => request<{ risk: RiskSettings }>('/settings/risk'),
 

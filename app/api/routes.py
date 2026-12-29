@@ -58,6 +58,13 @@ class BotStartRequest(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
 
 
+class BotStartAllRequest(BaseModel):
+    broker_id: str = "paper"
+    interval: str = "15m"
+    poll_seconds: float = Field(default=15.0, ge=3.0, le=3600.0)
+    cooldown_seconds: float = Field(default=30.0, ge=0.0, le=86400.0)
+
+
 class BotStopRequest(BaseModel):
     sleeve_id: Optional[str] = None
 
@@ -525,10 +532,35 @@ async def test_notification(request: Request) -> dict[str, Any]:
     return res
 
 
+@router.post("/bot/start-all")
+async def bot_start_all(
+    request: Request,
+    payload: Optional[BotStartAllRequest] = None,
+) -> dict[str, Any]:
+    req = payload or BotStartAllRequest()
+    try:
+        return await request.app.state.execution.start_all(
+            broker_id=req.broker_id,
+            interval=req.interval,
+            poll_seconds=req.poll_seconds,
+            cooldown_seconds=req.cooldown_seconds,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=_clean_err(exc)) from exc
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(status_code=400, detail=_clean_err(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"تعذر تشغيل البوت: {exc}") from exc
+
+
 @router.post("/bot/emergency-stop")
 async def bot_emergency_stop(request: Request) -> dict[str, Any]:
     status = await request.app.state.execution.stop()
-    return {"stopped": True, "status": status}
+    return {
+        "stopped": True,
+        "stopped_count": int(status.get("stopped_count", 0)),
+        "status": status,
+    }
 
 
 @router.get("/analytics/overview")

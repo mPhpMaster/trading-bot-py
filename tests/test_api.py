@@ -154,6 +154,14 @@ def test_api_brokers_backtest_and_paper_order_flow(tmp_path: Path) -> None:
         stop_one = client2.post("/api/bot/stop", json={"sleeve_id": "paper:XAUUSD"})
         assert stop_one.status_code == 200
         assert stop_one.json()["active_count"] == 1
+        em_stop = client2.post("/api/bot/emergency-stop")
+        assert em_stop.status_code == 200
+        assert em_stop.json()["stopped_count"] == 1
+
+        # Start All resumes configured sleeves
+        start_all = client2.post("/api/bot/start-all", json={"broker_id": "paper"})
+        assert start_all.status_code == 200
+        assert start_all.json()["started_count"] >= 2
         client2.post("/api/bot/emergency-stop")
 
         # Reset Paper account

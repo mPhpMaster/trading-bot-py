@@ -418,9 +418,71 @@ class ExecutionEngine:
             "warning": warning_msg,
         }
 
+    async def start_all(
+        self,
+        broker_id: str = "paper",
+        interval: str = "15m",
+        poll_seconds: float = 15.0,
+        cooldown_seconds: float = 30.0,
+    ) -> dict[str, Any]:
+        """Resume all previously configured sleeves for broker_id, or start default Crypto/Gold/Forex sleeves."""
+        existing = [s for s in self._sleeves.values() if s.broker_id == broker_id]
+        started_ids: list[str] = []
+
+        if existing:
+            for sleeve in existing:
+                if not sleeve.running:
+                    await self.start(
+                        broker_id=sleeve.broker_id,
+                        strategy_id=sleeve.strategy_id,
+                        symbol=sleeve.symbol,
+                        interval=sleeve.interval,
+                        poll_seconds=sleeve.poll_seconds,
+                        params=sleeve.params,
+                        cooldown_seconds=sleeve.cooldown_seconds,
+                        trailing_stop_pct=sleeve.trailing_stop_pct,
+                        order_type=sleeve.order_type,
+                        post_only=sleeve.post_only,
+                    )
+                    started_ids.append(sleeve.sleeve_id)
+        else:
+            # Default balanced multi-asset swarm for the chosen broker
+            defaults = (
+                [
+                    ("BTCUSDT", "ema_crossover"),
+                    ("ETHUSDT", "trend_pullback"),
+                    ("SOLUSDT", "bollinger_breakout"),
+                ]
+                if broker_id in {"binance", "binance_futures"}
+                else [
+                    ("BTCUSDT", "ema_crossover"),
+                    ("XAUUSD", "trend_pullback"),
+                    ("EURUSD", "rsi_mean_reversion"),
+                ]
+            )
+            for sym, strat in defaults:
+                await self.start(
+                    broker_id=broker_id,
+                    strategy_id=strat,
+                    symbol=sym,
+                    interval=interval,
+                    poll_seconds=poll_seconds,
+                    cooldown_seconds=cooldown_seconds,
+                )
+                started_ids.append(f"{broker_id}:{sym}")
+
+        return {
+            "started_count": len(started_ids),
+            "started": started_ids,
+            "status": self.status,
+        }
+
     async def stop(self, sleeve_id: Optional[str] = None) -> dict[str, Any]:
         targets = [self._sleeves[sleeve_id]] if sleeve_id and sleeve_id in self._sleeves else list(self._sleeves.values())
+        stopped_count = 0
         for sleeve in targets:
+            if sleeve.running:
+                stopped_count += 1
             sleeve.running = False
             if sleeve.task is not None:
                 sleeve.task.cancel()
@@ -432,5 +494,7 @@ class ExecutionEngine:
         if sleeve_id:
             self._log("INFO", f"Stopped sleeve {sleeve_id}.")
         else:
-            self._log("INFO", "Stopped all automated sleeves.")
-        return self.status
+            self._log("INFO", f"Stopped all automated sleeves ({stopped_count} active).")
+        st = self.status
+        st["stopped_count"] = stopped_count
+        return st

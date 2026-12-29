@@ -9,10 +9,13 @@ import {
   LayoutDashboard,
   OctagonAlert,
   Palette,
+  Play,
   Radio,
   SlidersHorizontal,
+  X,
 } from 'lucide-react'
 import { BrokerInfo, CommandCenterOverview, StrategyInfo, api } from './api/client'
+import { formatUserError } from './utils/errors'
 import { CommandCenter, DeskTheme } from './components/CommandCenter'
 import { BrokerCards } from './components/BrokerCards'
 import { TradingTerminal } from './components/TradingTerminal'
@@ -53,7 +56,8 @@ export default function App() {
   const [clock, setClock] = useState<string>(() => new Date().toLocaleTimeString([], { hour12: false }))
   const [confirmStopOpen, setConfirmStopOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [stopping, setStopping] = useState(false)
+  const [masterBusy, setMasterBusy] = useState(false)
+  const [toast, setToast] = useState<{ tone: 'ok' | 'warn' | 'err'; text: string } | null>(null)
   const [showTutorial, setShowTutorial] = useState<boolean>(() => {
     return localStorage.getItem('mbtb_tutorial_seen') !== '1'
   })
@@ -153,14 +157,51 @@ export default function App() {
     }
   }, [])
 
-  const executeEmergencyStop = async () => {
-    setStopping(true)
+  const showToast = (tone: 'ok' | 'warn' | 'err', text: string) => {
+    setToast({ tone, text })
+    window.setTimeout(() => {
+      setToast((curr) => (curr?.text === text ? null : curr))
+    }, 4500)
+  }
+
+  const executeStartAll = async () => {
+    setMasterBusy(true)
     try {
-      await api.emergencyStop()
+      const res = await api.startAllBots(activeBroker, '15m')
+      await refreshOverview()
+      showToast(
+        'ok',
+        t(
+          `تم تشغيل ${res.started_count} استراتيجيات آلية بنجاح على ${activeBroker.toUpperCase()}.`,
+          `Started ${res.started_count} automated strategies on ${activeBroker.toUpperCase()}.`
+        )
+      )
+    } catch (err) {
+      showToast('err', formatUserError(err, lang))
+    } finally {
+      setMasterBusy(false)
+    }
+  }
+
+  const executeEmergencyStop = async () => {
+    setMasterBusy(true)
+    try {
+      const res = await api.emergencyStop()
       setConfirmStopOpen(false)
       await refreshOverview()
+      showToast(
+        'warn',
+        res.stopped_count > 0
+          ? t(
+              `تم إيقاف ${res.stopped_count} استراتيجية آلية بنجاح. المراكز المفتوحة لم تُغلق.`,
+              `Stopped ${res.stopped_count} automated strategies. Open positions remain open.`
+            )
+          : t('لا توجد استراتيجيات تعمل حالياً — البوت متوقف بالفعل.', 'No active strategies were running.')
+      )
+    } catch (err) {
+      showToast('err', formatUserError(err, lang))
     } finally {
-      setStopping(false)
+      setMasterBusy(false)
     }
   }
 
@@ -182,6 +223,8 @@ export default function App() {
 
   const tradesPct = overview?.account.trades_pct ?? 0
   const accentColor = isTerminal ? '#ffbd59' : '#a69aff'
+  const activeAgentCount = overview?.activity.active_agents ?? 0
+  const isAnyBotRunning = Boolean(overview?.bot_running || activeAgentCount > 0)
 
   return (
     <div
@@ -300,14 +343,28 @@ export default function App() {
               {lang === 'ar' ? 'EN' : 'عربي'}
             </button>
 
-            <button
-              onClick={() => setConfirmStopOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/50 bg-[#3b1c26] px-3 py-1.5 text-xs font-bold tracking-wider text-rose-200 transition hover:bg-rose-600 hover:text-white"
-              title={t('إيقاف طارئ فوري للبوت الآلي', 'Emergency stop all automated bots')}
-            >
-              <OctagonAlert className="h-3.5 w-3.5" />
-              STOP
-            </button>
+            {isAnyBotRunning ? (
+              <button
+                onClick={() => setConfirmStopOpen(true)}
+                disabled={masterBusy}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/60 bg-rose-600 px-3 py-1.5 text-xs font-bold tracking-wider text-white shadow-sm shadow-rose-900/50 transition hover:bg-rose-500 disabled:opacity-60"
+                title={t('إيقاف جميع الاستراتيجيات النشطة', 'Stop all active automated strategies')}
+              >
+                <span className="h-2 w-2 animate-pulse rounded-full bg-white" />
+                <OctagonAlert className="h-3.5 w-3.5" />
+                {t(`إيقاف (${activeAgentCount})`, `STOP (${activeAgentCount})`)}
+              </button>
+            ) : (
+              <button
+                onClick={() => void executeStartAll()}
+                disabled={masterBusy}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold tracking-wide text-slate-950 shadow-sm shadow-emerald-900/40 transition hover:bg-emerald-400 disabled:opacity-60"
+                title={t('تشغيل جميع الاستراتيجيات الآلية للوسيط النشط', 'Start automated strategies on active broker')}
+              >
+                <Play className="h-3.5 w-3.5 fill-current" />
+                {masterBusy ? '...' : t('تشغيل الكل', 'START ALL')}
+              </button>
+            )}
           </div>
         </div>
 
@@ -413,6 +470,25 @@ export default function App() {
         </div>
       </header>
 
+      {toast && (
+        <div className="mx-auto mt-3 max-w-[1440px] px-4">
+          <div
+            className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-xs font-medium ${
+              toast.tone === 'ok'
+                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+                : toast.tone === 'warn'
+                ? 'border-amber-500/35 bg-amber-500/10 text-amber-200'
+                : 'border-rose-500/35 bg-rose-500/10 text-rose-200'
+            }`}
+          >
+            <span>{toast.text}</span>
+            <button onClick={() => setToast(null)} className="opacity-70 hover:opacity-100">
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       <main
         className={`mx-auto px-4 py-5 pb-24 ${
           tab === 'command' ? 'max-w-[1440px]' : 'max-w-6xl'
@@ -486,10 +562,10 @@ export default function App() {
               </button>
               <button
                 onClick={() => void executeEmergencyStop()}
-                disabled={stopping}
+                disabled={masterBusy}
                 className="rounded-lg bg-rose-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-60"
               >
-                {stopping ? '...' : t('تأكيد الإيقاف', 'Stop all')}
+                {masterBusy ? '...' : t('تأكيد الإيقاف', 'Stop all')}
               </button>
             </div>
           </div>
