@@ -40,7 +40,7 @@ export const SettingsModal: React.FC<Props> = ({ open, onClose, onSaved, lang, t
   const [aiCfg, setAiCfg] = useState<AiSettings | null>(null)
   const [aiEnabled, setAiEnabled] = useState(false)
   const [aiProvider, setAiProvider] = useState('gemini')
-  const [aiModel, setAiModel] = useState('gemini-2.0-flash')
+  const [aiModel, setAiModel] = useState('gemini-3.5-flash-lite')
   const [aiKey, setAiKey] = useState('')
   const [aiBaseUrl, setAiBaseUrl] = useState('')
   const [aiMinConf, setAiMinConf] = useState(0.6)
@@ -75,7 +75,7 @@ export const SettingsModal: React.FC<Props> = ({ open, onClose, onSaved, lang, t
         setAiCfg(aRes.ai)
         setAiEnabled(aRes.ai.enabled)
         setAiProvider(aRes.ai.provider || 'gemini')
-        setAiModel(aRes.ai.model || 'gemini-2.0-flash')
+        setAiModel(aRes.ai.model || 'gemini-3.5-flash-lite')
         setAiBaseUrl(aRes.ai.base_url || '')
         setAiMinConf(aRes.ai.min_confidence ?? 0.6)
       } catch (err) {
@@ -159,7 +159,7 @@ export const SettingsModal: React.FC<Props> = ({ open, onClose, onSaved, lang, t
       const payload: Record<string, unknown> = {
         enabled: aiEnabled,
         provider: aiProvider,
-        model: aiModel.trim() || 'gemini-2.0-flash',
+        model: aiModel.trim() || 'gemini-3.5-flash-lite',
         base_url: aiBaseUrl.trim(),
         min_confidence: aiMinConf,
       }
@@ -481,7 +481,7 @@ export const SettingsModal: React.FC<Props> = ({ open, onClose, onSaved, lang, t
                   onChange={(e) => {
                     const p = e.target.value
                     setAiProvider(p)
-                    if (p === 'gemini' && aiModel.startsWith('gpt')) setAiModel('gemini-2.0-flash')
+                    if (p === 'gemini' && aiModel.startsWith('gpt')) setAiModel('gemini-3.5-flash-lite')
                     if (p === 'openai_compatible' && aiModel.startsWith('gemini')) setAiModel('gpt-4o-mini')
                   }}
                   className="mt-1 w-full rounded-lg border border-[#2a344d] bg-[#0b0e14] px-3 py-2 text-xs text-white"
@@ -494,11 +494,28 @@ export const SettingsModal: React.FC<Props> = ({ open, onClose, onSaved, lang, t
                 <label className="text-xs text-slate-400">{t('النموذج (Model)', 'Model')}</label>
                 <input
                   type="text"
+                  list="ai-model-presets"
                   value={aiModel}
                   onChange={(e) => setAiModel(e.target.value)}
-                  placeholder="gemini-2.0-flash"
+                  placeholder="gemini-3.5-flash-lite"
                   className="mt-1 w-full rounded-lg border border-[#2a344d] bg-[#0b0e14] px-3 py-2 font-mono text-xs text-white"
                 />
+                <datalist id="ai-model-presets">
+                  {aiProvider === 'gemini' ? (
+                    <>
+                      <option value="gemini-3.5-flash-lite" />
+                      <option value="gemini-3.5-flash" />
+                      <option value="gemini-flash-latest" />
+                      <option value="gemini-3-flash-preview" />
+                    </>
+                  ) : (
+                    <>
+                      <option value="gpt-4o-mini" />
+                      <option value="gpt-4.1-mini" />
+                      <option value="deepseek-chat" />
+                    </>
+                  )}
+                </datalist>
               </div>
             </div>
 

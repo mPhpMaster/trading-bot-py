@@ -31,7 +31,7 @@ class AIAdvisor:
     def _load_config(self) -> dict[str, Any]:
         env_key = ""
         env_provider = "gemini"
-        env_model = "gemini-2.0-flash"
+        env_model = "gemini-3.5-flash-lite"
         env_base = ""
         if self._defaults is not None:
             env_key = (
@@ -39,16 +39,20 @@ class AIAdvisor:
                 or self._defaults.ai_api_key.strip()
             )
             env_provider = self._defaults.ai_provider.strip() or "gemini"
-            env_model = self._defaults.ai_model.strip() or "gemini-2.0-flash"
+            env_model = self._defaults.ai_model.strip() or "gemini-3.5-flash-lite"
             env_base = self._defaults.ai_base_url.strip()
 
         saved = self.store.get_state(self.STATE_KEY, {})
         if not isinstance(saved, dict):
             saved = {}
+        model_val = str(saved.get("model") or env_model)
+        # Auto-migrate deprecated Gemini models to supported gemini-3.5-flash-lite
+        if model_val in {"gemini-2.0-flash", "gemini-2.5-flash"}:
+            model_val = "gemini-3.5-flash-lite"
         return {
             "enabled": bool(saved.get("enabled", bool(env_key))),
             "provider": str(saved.get("provider") or env_provider),  # gemini | openai_compatible
-            "model": str(saved.get("model") or env_model),
+            "model": model_val,
             "api_key": str(saved.get("api_key") or env_key),
             "base_url": str(saved.get("base_url") or env_base),
             "min_confidence": float(saved.get("min_confidence", 0.60)),
@@ -58,7 +62,7 @@ class AIAdvisor:
         return {
             "enabled": bool(self._config.get("enabled", False)),
             "provider": self._config.get("provider", "gemini"),
-            "model": self._config.get("model", "gemini-2.0-flash"),
+            "model": self._config.get("model", "gemini-3.5-flash-lite"),
             "api_key_set": bool(self._config.get("api_key")),
             "base_url": self._config.get("base_url", ""),
             "min_confidence": float(self._config.get("min_confidence", 0.60)),
@@ -95,61 +99,83 @@ class AIAdvisor:
             raise ValueError("AI response is not a JSON object.")
         return data
 
+    @staticmethod
+    def _extract_provider_error(provider: str, resp: httpx.Response) -> str:
+        """Parse provider JSON error cleanly without dumping raw/truncated JSON."""
+        try:
+            payload = resp.json()
+            if isinstance(payload, dict):
+                err = payload.get("error")
+                if isinstance(err, dict) and err.get("message"):
+                    return f"{provider} error ({resp.status_code}): {err['message']}"
+                if isinstance(err, str) and err:
+                    return f"{provider} error ({resp.status_code}): {err}"
+                if payload.get("message"):
+                    return f"{provider} error ({resp.status_code}): {payload['message']}"
+        except Exception:
+            pass
+        return f"{provider} error ({resp.status_code}): {resp.text[:200].strip()}"
+
     async def _query_llm(self, system_prompt: str, user_prompt: str) -> dict[str, Any]:
         provider = str(self._config.get("provider", "gemini")).lower()
-        model = str(self._config.get("model", "gemini-2.0-flash")).strip()
+        model = str(self._config.get("model", "gemini-3.5-flash-lite")).strip()
         api_key = str(self._config.get("api_key", "")).strip()
         base_url = str(self._config.get("base_url", "")).strip().rstrip("/")
 
         if not api_key:
             raise ValueError("AI API key is not configured.")
 
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            if provider == "gemini":
-                url = (
-                    f"{base_url or 'https://generativelanguage.googleapis.com'}/v1beta/models/"
-                    f"{model}:generateContent"
-                )
-                resp = await client.post(
-                    url,
-                    params={"key": api_key},
-                    json={
-                        "system_instruction": {"parts": [{"text": system_prompt}]},
-                        "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-                        "generationConfig": {
-                            "temperature": 0.1,
-                            "responseMimeType": "application/json",
+        try:
+            async with httpx.AsyncClient(timeout=25.0) as client:
+                if provider == "gemini":
+                    url = (
+                        f"{base_url or 'https://generativelanguage.googleapis.com'}/v1beta/models/"
+                        f"{model}:generateContent"
+                    )
+                    resp = await client.post(
+                        url,
+                        params={"key": api_key},
+                        json={
+                            "system_instruction": {"parts": [{"text": system_prompt}]},
+                            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                            "generationConfig": {
+                                "temperature": 0.1,
+                                "responseMimeType": "application/json",
+                            },
                         },
-                    },
-                )
-                if resp.status_code >= 400:
-                    raise ValueError(f"Gemini API error ({resp.status_code}): {resp.text[:200]}")
-                body = resp.json()
-                parts = body.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-                text = "".join(str(p.get("text", "")) for p in parts)
-                return self._extract_json_object(text)
-            else:
-                url = f"{base_url or 'https://api.openai.com/v1'}/chat/completions"
-                resp = await client.post(
-                    url,
-                    headers={
-                        "Authorization": f"Bearer {api_key}",
-                        "Content-Type": "application/json",
-                    },
-                    json={
-                        "model": model,
-                        "temperature": 0.1,
-                        "messages": [
-                            {"role": "system", "content": system_prompt},
-                            {"role": "user", "content": user_prompt},
-                        ],
-                    },
-                )
-                if resp.status_code >= 400:
-                    raise ValueError(f"AI API error ({resp.status_code}): {resp.text[:200]}")
-                body = resp.json()
-                text = body.get("choices", [{}])[0].get("message", {}).get("content", "")
-                return self._extract_json_object(str(text))
+                    )
+                    if resp.status_code >= 400:
+                        raise ValueError(self._extract_provider_error("Gemini API", resp))
+                    body = resp.json()
+                    parts = body.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                    text = "".join(str(p.get("text", "")) for p in parts)
+                    return self._extract_json_object(text)
+                else:
+                    url = f"{base_url or 'https://api.openai.com/v1'}/chat/completions"
+                    resp = await client.post(
+                        url,
+                        headers={
+                            "Authorization": f"Bearer {api_key}",
+                            "Content-Type": "application/json",
+                        },
+                        json={
+                            "model": model,
+                            "temperature": 0.1,
+                            "messages": [
+                                {"role": "system", "content": system_prompt},
+                                {"role": "user", "content": user_prompt},
+                            ],
+                        },
+                    )
+                    if resp.status_code >= 400:
+                        raise ValueError(self._extract_provider_error("AI API", resp))
+                    body = resp.json()
+                    text = body.get("choices", [{}])[0].get("message", {}).get("content", "")
+                    return self._extract_json_object(str(text))
+        except httpx.TimeoutException as exc:
+            raise ValueError(
+                f"AI request timed out for model '{model}' — try a faster model like gemini-3.5-flash-lite."
+            ) from exc
 
     async def test_connection(self) -> dict[str, Any]:
         if not str(self._config.get("api_key", "")).strip():

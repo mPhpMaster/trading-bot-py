@@ -128,6 +128,26 @@ export function formatUserError(err: unknown, lang: 'ar' | 'en'): string {
     )
   }
 
+  // AI provider errors (Gemini / OpenAI)
+  if (lower.includes('no longer available') && lower.includes('gemini')) {
+    return t(
+      'نموذج Gemini المحدد لم يعد متاحاً — اختر gemini-3.5-flash-lite من قائمة النماذج ثم احفظ.',
+      'The selected Gemini model is no longer available — pick gemini-3.5-flash-lite and save.'
+    )
+  }
+  if (lower.includes('timed out') && lower.includes('model')) {
+    return t(
+      'استغرق نموذج الذكاء الاصطناعي وقتاً طويلاً للرد — جرّب نموذجاً أسرع مثل gemini-3.5-flash-lite.',
+      'The AI model timed out — try a faster model such as gemini-3.5-flash-lite.'
+    )
+  }
+  if (lower.includes('gemini api error (400)') || lower.includes('api key not valid')) {
+    return t(
+      'مفتاح Gemini API غير صالح — تأكد من نسخه بشكل صحيح من Google AI Studio.',
+      'Invalid Gemini API key — double-check your key from Google AI Studio.'
+    )
+  }
+
   // Raw HTTP 500 fallback
   if (lower === 'http 500' || lower.includes('internal server error')) {
     return t(

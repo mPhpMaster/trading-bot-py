@@ -45,7 +45,7 @@ class Settings(BaseSettings):
 
     # Optional AI Decision Strategy (Gemini / OpenAI-compatible)
     ai_provider: str = "gemini"  # gemini | openai_compatible
-    ai_model: str = "gemini-2.0-flash"
+    ai_model: str = "gemini-3.5-flash-lite"
     gemini_api_key: str = ""
     ai_api_key: str = ""
     ai_base_url: str = ""

@@ -147,12 +147,18 @@ class BinanceSpotBroker(BaseBroker):
         )
         resp.raise_for_status()
         data = resp.json()
+        priority = {"USDT": 0, "USDC": 1, "BTC": 2, "ETH": 3, "BNB": 4, "SOL": 5, "XRP": 6, "ADA": 7}
         balances: list[Balance] = []
         for item in data.get("balances", []):
+            asset = str(item.get("asset", ""))
+            # Ignore non-ASCII or numeric-only Binance Testnet junk tokens
+            if not asset.isascii() or not asset.isalpha():
+                continue
             free = float(item.get("free", 0))
             locked = float(item.get("locked", 0))
-            if free > 0 or locked > 0 or item.get("asset") == "USDT":
-                balances.append(Balance(asset=item["asset"], free=free, locked=locked))
+            if free > 0 or locked > 0 or asset == "USDT":
+                balances.append(Balance(asset=asset, free=free, locked=locked))
+        balances.sort(key=lambda b: (priority.get(b.asset, 99), b.asset))
         return balances
 
     async def get_markets(self) -> list[Market]:
@@ -232,14 +238,19 @@ class BinanceSpotBroker(BaseBroker):
             for p in positions:
                 p.broker = self.broker_id
             return positions
-        # In Spot trading, non-zero base asset balances represent long holdings
+        # In Spot trading, non-zero tracked base asset balances represent long holdings
         balances = await self.get_balance()
+        tracked_assets = {"BTC", "ETH", "BNB", "SOL", "XRP", "ADA", "DOGE", "LINK", "AVAX", "TRX"}
         positions: list[Position] = []
         for bal in balances:
             if bal.asset in {"USDT", "USDC", "BUSD"} or bal.total <= 0:
                 continue
+            if self.mode == BrokerMode.TESTNET and bal.asset not in tracked_assets:
+                continue
             symbol = f"{bal.asset}USDT"
             price = await self._get_ticker_price(symbol)
+            if price <= 0:
+                continue
             positions.append(
                 Position(
                     id=f"spot-{symbol}",

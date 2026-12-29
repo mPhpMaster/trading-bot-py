@@ -44,7 +44,7 @@ BINANCE_API_SECRET=your_testnet_api_secret
 
 # اختياري: AI Decision Strategy
 AI_PROVIDER=gemini
-AI_MODEL=gemini-2.0-flash
+AI_MODEL=gemini-3.5-flash-lite
 GEMINI_API_KEY=
 ```
 
