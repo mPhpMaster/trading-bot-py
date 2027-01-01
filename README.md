@@ -45,7 +45,7 @@ trading-bot/
 
 - **Windows PowerShell:**
   ```powershell
-  .\start.ps1      # تشغيل Backend (:8000) و Frontend (:5173)
+  .\start.ps1      # تشغيل Backend (:8010) و Frontend (:5173)
   .\restart.ps1    # إعادة التشغيل
   .\stop.ps1       # إيقاف المشروع بالكامل
   ```
@@ -66,7 +66,7 @@ trading-bot/
 
 ```powershell
 copy .env.example .env
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8010
 ```
 
 > **ملاحظة:** بيانات سوق Binance العامة ومحرك Paper Trading والاختبار التاريخي تعمل مباشرة **بدون مفاتيح API**. للربط مع **Binance Spot Testnet**، أنشئ مفاتيح مجانية من [testnet.binance.vision](https://testnet.binance.vision/) وأدخلها من زر `مفاتيح API` ثم اضغط `فحص تجريبي (Verify)`.
@@ -88,7 +88,7 @@ docker compose up -d --build
 ```
 
 - الواجهة الأمامية: `http://localhost:3000`
-- توثيق API (Swagger): `http://localhost:8000/docs`
+- توثيق API (Swagger): `http://localhost:8010/docs`
 - دليل النشر الكامل على VPS مع HTTPS و `API_AUTH_TOKEN`: [deploy/VPS_DEPLOY.md](deploy/VPS_DEPLOY.md)
 
 ## تشغيل الاختبارات (Tests)

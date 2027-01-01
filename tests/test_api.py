@@ -17,7 +17,9 @@ def _make_client(tmp_path: Path) -> TestClient:
 def test_api_brokers_backtest_and_paper_order_flow(tmp_path: Path) -> None:
     with _make_client(tmp_path) as client:
         # Health
-        assert client.get("/api/health").json() == {"status": "ok"}
+        health_body = client.get("/api/health").json()
+        assert health_body["status"] == "ok"
+        assert health_body["service"] == "multi-broker-trading-bot"
 
         # List brokers
         brokers_resp = client.get("/api/brokers")

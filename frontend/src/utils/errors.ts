@@ -148,6 +148,14 @@ export function formatUserError(err: unknown, lang: 'ar' | 'en'): string {
     )
   }
 
+  // Raw HTTP 404 fallback (wrong backend on port / backend outdated or stopped)
+  if (lower === 'http 404' || lower === 'not found') {
+    return t(
+      'مسار الـ API غير موجود على الخادم (تأكد أن خادم البوت يعمل على المنفذ 8010 وأعد التشغيل عبر restart.ps1).',
+      'API endpoint not found on the server (make sure the trading bot backend is running on port 8010 and run restart.ps1).'
+    )
+  }
+
   // Raw HTTP 500 fallback
   if (lower === 'http 500' || lower.includes('internal server error')) {
     return t(

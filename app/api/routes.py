@@ -136,7 +136,7 @@ def _clean_err(exc: Exception) -> str:
 
 @router.get("/health")
 async def health() -> dict[str, str]:
-    return {"status": "ok"}
+    return {"status": "ok", "service": "multi-broker-trading-bot"}
 
 
 @router.get("/brokers")

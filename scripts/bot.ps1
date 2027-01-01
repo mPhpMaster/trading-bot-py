@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Position = 0)]
     [ValidateSet("start", "stop", "restart", "status", "logs")]
     [string]$Action = "status"
@@ -17,7 +17,7 @@ $BackendErr  = Join-Path $RunDir "backend.err.log"
 $FrontendLog = Join-Path $RunDir "frontend.log"
 $FrontendErr = Join-Path $RunDir "frontend.err.log"
 
-$BackendPort  = 8000
+$BackendPort  = 8010
 $FrontendPort = 5173
 
 function Ensure-RunDir {
@@ -32,6 +32,23 @@ function Get-ListeningPid([int]$Port) {
         if ($conn) { return [int]$conn.OwningProcess }
     } catch {}
     return $null
+}
+
+function Get-ProcessCmdLine([int]$ProcessId) {
+    try {
+        $p = Get-CimInstance Win32_Process -Filter "ProcessId=$ProcessId" -ErrorAction SilentlyContinue
+        if ($p) { return [string]$p.CommandLine }
+    } catch {}
+    return ""
+}
+
+function Test-BotBackendHealthy {
+    try {
+        $res = Invoke-RestMethod -Uri "http://127.0.0.1:$BackendPort/api/health" -TimeoutSec 2 -ErrorAction Stop
+        return ($res.status -eq "ok" -and $res.service -eq "multi-broker-trading-bot")
+    } catch {
+        return $false
+    }
 }
 
 function Get-SavedPid([string]$PidFile) {
@@ -54,7 +71,7 @@ function Kill-ProcessTree([int]$ProcessId) {
     } catch {}
 }
 
-function Stop-ServiceClean([string]$Name, [string]$PidFile, [int]$Port) {
+function Stop-ServiceClean([string]$Name, [string]$PidFile, [int]$Port, [string]$ExpectedPattern) {
     $stopped = $false
     $saved = Get-SavedPid $PidFile
     if ($saved) {
@@ -66,8 +83,13 @@ function Stop-ServiceClean([string]$Name, [string]$PidFile, [int]$Port) {
     }
     $portPid = Get-ListeningPid $Port
     if ($portPid) {
-        Kill-ProcessTree $portPid
-        $stopped = $true
+        $cmd = Get-ProcessCmdLine $portPid
+        if ($cmd -match $ExpectedPattern) {
+            Kill-ProcessTree $portPid
+            $stopped = $true
+        } else {
+            Write-Host "[WARN]  Port $Port is used by another program (PID $portPid) — leaving it untouched." -ForegroundColor Yellow
+        }
     }
     if ($stopped) {
         Write-Host "[STOP]  $Name stopped (port $Port)." -ForegroundColor Yellow
@@ -81,7 +103,13 @@ function Start-All {
 
     $existingBack = Get-ListeningPid $BackendPort
     if ($existingBack) {
-        Write-Host "[INFO]  Backend already running on http://127.0.0.1:$BackendPort (PID $existingBack)." -ForegroundColor Cyan
+        if (Test-BotBackendHealthy) {
+            Write-Host "[INFO]  Backend already running on http://127.0.0.1:$BackendPort (PID $existingBack)." -ForegroundColor Cyan
+        } else {
+            $cmd = Get-ProcessCmdLine $existingBack
+            Write-Host "[ERROR] Port $BackendPort is occupied by another process (PID $existingBack): $cmd" -ForegroundColor Red
+            exit 1
+        }
     } else {
         $venvPy = Join-Path $RootDir ".venv\Scripts\python.exe"
         $pyExe  = if (Test-Path $venvPy) { $venvPy } else { "python" }
@@ -98,7 +126,13 @@ function Start-All {
 
     $existingFront = Get-ListeningPid $FrontendPort
     if ($existingFront) {
-        Write-Host "[INFO]  Frontend already running on http://127.0.0.1:$FrontendPort (PID $existingFront)." -ForegroundColor Cyan
+        $cmd = Get-ProcessCmdLine $existingFront
+        if ($cmd -match "trading-bot|vite") {
+            Write-Host "[INFO]  Frontend already running on http://127.0.0.1:$FrontendPort (PID $existingFront)." -ForegroundColor Cyan
+        } else {
+            Write-Host "[ERROR] Port $FrontendPort is occupied by another process (PID $existingFront): $cmd" -ForegroundColor Red
+            exit 1
+        }
     } else {
         $npmCmd = (Get-Command npm.cmd -ErrorAction SilentlyContinue)
         $exe    = if ($npmCmd) { $npmCmd.Source } else { "npm.cmd" }
@@ -114,31 +148,30 @@ function Start-All {
     }
 
     $healthy = $false
-    for ($i = 0; $i -lt 12; $i++) {
+    for ($i = 0; $i -lt 16; $i++) {
         Start-Sleep -Milliseconds 500
-        try {
-            $res = Invoke-RestMethod -Uri "http://127.0.0.1:$BackendPort/api/health" -TimeoutSec 2 -ErrorAction Stop
-            if ($res.status -eq "ok") { $healthy = $true; break }
-        } catch {}
+        if (Test-BotBackendHealthy) { $healthy = $true; break }
     }
     if ($healthy) {
         Write-Host "[READY] Dashboard: http://127.0.0.1:$FrontendPort | API Docs: http://127.0.0.1:$BackendPort/docs" -ForegroundColor Green
     } else {
-        Write-Host "[WARN]  Services launched; check logs in .run\" -ForegroundColor Yellow
+        Write-Host "[WARN]  Backend did not respond on :$BackendPort yet; check logs in .run\" -ForegroundColor Yellow
     }
 }
 
 function Stop-All {
-    Stop-ServiceClean -Name "Backend"  -PidFile $BackendPid  -Port $BackendPort
-    Stop-ServiceClean -Name "Frontend" -PidFile $FrontendPid -Port $FrontendPort
+    Stop-ServiceClean -Name "Backend"  -PidFile $BackendPid  -Port $BackendPort  -ExpectedPattern "uvicorn|app\.main:app|trading-bot"
+    Stop-ServiceClean -Name "Frontend" -PidFile $FrontendPid -Port $FrontendPort -ExpectedPattern "vite|trading-bot"
 }
 
 function Show-Status {
     $bPid = Get-ListeningPid $BackendPort
     $fPid = Get-ListeningPid $FrontendPort
     Write-Host "=== Multi-Broker Trading Bot Status ===" -ForegroundColor Cyan
-    if ($bPid) {
+    if ($bPid -and (Test-BotBackendHealthy)) {
         Write-Host "  Backend  (:$BackendPort)  : RUNNING (PID $bPid) -> http://127.0.0.1:$BackendPort" -ForegroundColor Green
+    } elseif ($bPid) {
+        Write-Host "  Backend  (:$BackendPort)  : PORT CONFLICT (PID $bPid is not trading-bot)" -ForegroundColor Yellow
     } else {
         Write-Host "  Backend  (:$BackendPort)  : STOPPED" -ForegroundColor Red
     }

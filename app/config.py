@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     app_name: str = "Multi-Broker Trading Bot"
     app_env: str = "development"
     app_host: str = "0.0.0.0"
-    app_port: int = 8000
+    app_port: int = 8010
     database_path: str = "./data/trading_bot.db"
 
     # Security & CORS

@@ -48,7 +48,7 @@ AI_MODEL=gemini-3.5-flash-lite
 GEMINI_API_KEY=
 ```
 
-> **مهم أمنياً:** في `docker-compose.yml`، الـ Backend يرتبط افتراضياً بـ `127.0.0.1:8000` فقط ولا يُفتح للإنترنت مباشرة، بينما واجهة Nginx (على المنفذ `3000`) هي التي تمرر `/api/*` داخلياً بأمان.
+> **مهم أمنياً:** في `docker-compose.yml`، الـ Backend يرتبط افتراضياً بـ `127.0.0.1:8010` فقط ولا يُفتح للإنترنت مباشرة، بينما واجهة Nginx (على المنفذ `3000`) هي التي تمرر `/api/*` داخلياً بأمان.
 
 ---
 
@@ -63,8 +63,8 @@ docker compose logs -f backend
 للتحقق من صحة السيرفر محلياً:
 
 ```bash
-curl http://127.0.0.1:8000/api/health
-# Expected: {"status":"ok"}
+curl http://127.0.0.1:8010/api/health
+# Expected: {"status":"ok","service":"multi-broker-trading-bot"}
 ```
 
 ---
