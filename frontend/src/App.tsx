@@ -4,6 +4,7 @@ import {
   BarChart3,
   BookOpen,
   Calculator,
+  Coins,
   Globe,
   Layers,
   LayoutDashboard,
@@ -15,6 +16,7 @@ import {
   X,
 } from 'lucide-react'
 import { BrokerInfo, CommandCenterOverview, StrategyInfo, api } from './api/client'
+import { CurrencyCode, formatMoney } from './utils/currency'
 import { formatUserError } from './utils/errors'
 import { CommandCenter, DeskTheme } from './components/CommandCenter'
 import { BrokerCards } from './components/BrokerCards'
@@ -41,6 +43,7 @@ export default function App() {
   const [tab, setTabState] = useState<Tab>(() => readTabFromUrl())
   const [lang, setLang] = usePersistedState<'ar' | 'en'>('mbtb_lang', 'ar')
   const [theme, setTheme] = usePersistedState<DeskTheme>('mbtb_cc_theme_v2', 'desk')
+  const [currency, setCurrency] = usePersistedState<CurrencyCode>('mbtb_cc_currency_v2', 'USD')
   const [activeBroker, setActiveBroker] = usePersistedState<string>('mbtb_cc_broker', 'paper')
   const [timeframe, setTimeframe] = usePersistedState<'1D' | '1W' | '1M'>('mbtb_cc_timeframe', '1D')
   const [activityWindow, setActivityWindow] = usePersistedState<'30m' | '3h' | 'Day'>(
@@ -205,13 +208,7 @@ export default function App() {
     }
   }
 
-  const fmtUsdSigned = (n: number) => {
-    const sign = n > 0 ? '+' : n < 0 ? '-' : ''
-    return `${sign}$${Math.abs(n).toLocaleString('en-US', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })}`
-  }
+  const fmtCurrencySigned = (n: number) => formatMoney(n, currency, { signed: true })
 
   const navItems: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: 'command', label: t('غرفة القيادة', 'Command'), icon: <LayoutDashboard className="h-4 w-4" /> },
@@ -308,6 +305,26 @@ export default function App() {
               >
                 Terminal
               </button>
+            </div>
+
+            {/* Global Display Currency Selector (Visible on ALL pages) */}
+            <div
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] ${
+                isTerminal ? 'border-[#2f3337] bg-[#1b1f22]' : 'border-[#2a344d] bg-[#111622]'
+              }`}
+              title={t('عملة العرض العامة لجميع الصفحات', 'Global display currency across all pages')}
+            >
+              <Coins className="h-3.5 w-3.5 text-amber-300" />
+              <select
+                value={currency}
+                onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
+                aria-label="Global display currency"
+                className="bg-transparent font-mono text-[11px] font-semibold text-white focus:outline-none"
+              >
+                <option value="USD" className="bg-[#111622] text-white">USD</option>
+                <option value="SAR" className="bg-[#111622] text-white">SAR</option>
+                <option value="EUR" className="bg-[#111622] text-white">EUR</option>
+              </select>
             </div>
 
             <button
@@ -436,7 +453,7 @@ export default function App() {
                     (overview?.account.realized_pnl || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'
                   }`}
                 >
-                  {overview ? fmtUsdSigned(overview.account.realized_pnl) : '$0.00'}
+                  {overview ? fmtCurrencySigned(overview.account.realized_pnl) : formatMoney(0, currency)}
                 </span>
               </div>
 
@@ -498,6 +515,7 @@ export default function App() {
           <CommandCenter
             lang={lang}
             theme={theme}
+            currency={currency}
             brokerId={activeBroker}
             data={overview}
             timeframe={timeframe}
@@ -523,10 +541,13 @@ export default function App() {
             strategies={strategies}
             lang={lang}
             theme={theme}
+            currency={currency}
           />
         )}
-        {tab === 'backtest' && <BacktestPanel strategies={strategies} lang={lang} theme={theme} />}
-        {tab === 'costs' && <CostCalculator lang={lang} theme={theme} />}
+        {tab === 'backtest' && (
+          <BacktestPanel strategies={strategies} lang={lang} theme={theme} currency={currency} />
+        )}
+        {tab === 'costs' && <CostCalculator lang={lang} theme={theme} currency={currency} />}
       </main>
 
       <SettingsModal

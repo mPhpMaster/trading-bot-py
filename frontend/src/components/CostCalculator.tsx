@@ -1,14 +1,16 @@
 import React, { useMemo } from 'react'
 import { Calculator } from 'lucide-react'
+import { CurrencyCode, formatMoney } from '../utils/currency'
 import { usePersistedState } from '../utils/usePersistedState'
 import { DeskTheme } from './CommandCenter'
 
 interface Props {
   lang: 'ar' | 'en'
   theme: DeskTheme
+  currency: CurrencyCode
 }
 
-export const CostCalculator: React.FC<Props> = ({ lang, theme }) => {
+export const CostCalculator: React.FC<Props> = ({ lang, theme, currency }) => {
   const isTerminal = theme === 'terminal'
   const cardCls = isTerminal
     ? 'rounded border border-[#2f3337] bg-[#141719]'
@@ -57,8 +59,10 @@ export const CostCalculator: React.FC<Props> = ({ lang, theme }) => {
           <div className="mt-5 space-y-4">
             <div>
               <div className="flex justify-between text-xs">
-                <span className="text-slate-300">{t('قيمة الصفقة بالدولار', 'Trade Size (USD)')}</span>
-                <span className="font-mono font-semibold text-white">${tradeValue.toLocaleString()}</span>
+                <span className="text-slate-300">{t(`قيمة الصفقة (${currency})`, `Trade Size (${currency})`)}</span>
+                <span dir="ltr" className="font-mono font-semibold text-white">
+                  {formatMoney(tradeValue, currency, { decimals: 0 })}
+                </span>
               </div>
               <input
                 type="range"
@@ -134,16 +138,20 @@ export const CostCalculator: React.FC<Props> = ({ lang, theme }) => {
           <div className="grid grid-cols-2 gap-4">
             <div className={`p-5 tabular-nums ${cardCls}`}>
               <div className="text-xs text-slate-400">{t('تكلفة يومية تقديرية', 'Estimated Daily Cost')}</div>
-              <div className="mt-2 font-mono text-2xl font-bold text-amber-300">${custom.daily.toFixed(2)}</div>
+              <div dir="ltr" className="mt-2 font-mono text-2xl font-bold text-amber-300">
+                {formatMoney(custom.daily, currency)}
+              </div>
               <div className="mt-1 text-[11px] text-slate-500">
-                ${custom.perTrade.toFixed(2)} / {t('صفقة', 'round-trip')}
+                {formatMoney(custom.perTrade, currency)} / {t('صفقة', 'round-trip')}
               </div>
             </div>
             <div className={`p-5 tabular-nums ${cardCls}`}>
               <div className="text-xs text-slate-400">
                 {t(`تكلفة خلال ${days} يوم`, `Estimated ${days}-Day Cost`)}
               </div>
-              <div className="mt-2 font-mono text-2xl font-bold text-rose-400">${custom.period.toFixed(2)}</div>
+              <div dir="ltr" className="mt-2 font-mono text-2xl font-bold text-rose-400">
+                {formatMoney(custom.period, currency)}
+              </div>
               <div className="mt-1 text-[11px] text-slate-500">
                 {tradesPerDay * days} {t('صفقة إجمالاً', 'total trades')}
               </div>
@@ -165,10 +173,10 @@ export const CostCalculator: React.FC<Props> = ({ lang, theme }) => {
                   className="flex items-center justify-between rounded-lg bg-[#0d111b] px-3.5 py-2.5"
                 >
                   <span className="text-slate-300">{item.name}</span>
-                  <div className="font-mono">
-                    <span className="text-slate-400">${item.res.daily.toFixed(2)}/d</span>
+                  <div dir="ltr" className="font-mono">
+                    <span className="text-slate-400">{formatMoney(item.res.daily, currency)}/d</span>
                     <span className="mx-2 text-slate-600">·</span>
-                    <span className="font-semibold text-white">${item.res.period.toFixed(2)}</span>
+                    <span className="font-semibold text-white">{formatMoney(item.res.period, currency)}</span>
                   </div>
                 </div>
               ))}

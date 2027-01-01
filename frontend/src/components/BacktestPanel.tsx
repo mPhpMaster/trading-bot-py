@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { AlertCircle, BarChart3, Download, Play, Sparkles, X } from 'lucide-react'
 import { BacktestResponse, OptimizeResultRow, StrategyInfo, api } from '../api/client'
 import { downloadCsv } from '../utils/csv'
+import { CurrencyCode, formatMoney } from '../utils/currency'
 import { formatUserError } from '../utils/errors'
 import { usePersistedState } from '../utils/usePersistedState'
 import { DeskTheme } from './CommandCenter'
@@ -10,9 +11,10 @@ interface Props {
   strategies: StrategyInfo[]
   lang: 'ar' | 'en'
   theme: DeskTheme
+  currency: CurrencyCode
 }
 
-export const BacktestPanel: React.FC<Props> = ({ strategies, lang, theme }) => {
+export const BacktestPanel: React.FC<Props> = ({ strategies, lang, theme, currency }) => {
   const [brokerId, setBrokerId] = usePersistedState('mbtb_bt_broker', 'binance')
   const [strategyId, setStrategyId] = usePersistedState('mbtb_bt_strategy', 'ema_crossover')
   const [symbol, setSymbol] = usePersistedState('mbtb_bt_symbol', 'BTCUSDT')
@@ -373,7 +375,7 @@ export const BacktestPanel: React.FC<Props> = ({ strategies, lang, theme }) => {
             {[
               {
                 label: t('الرصيد النهائي', 'Final Equity'),
-                value: `$${data.result.final_equity.toLocaleString()}`,
+                value: formatMoney(data.result.final_equity, currency),
                 tone: data.result.net_profit >= 0 ? 'text-emerald-400' : 'text-rose-400',
               },
               {
@@ -383,7 +385,7 @@ export const BacktestPanel: React.FC<Props> = ({ strategies, lang, theme }) => {
               },
               { label: t('نسبة النجاح', 'Win Rate'), value: `${data.result.win_rate_pct}%`, tone: 'text-white' },
               { label: t('أقصى تراجع', 'Max Drawdown'), value: `${data.result.max_drawdown_pct}%`, tone: 'text-amber-300' },
-              { label: t('إجمالي العمولات', 'Total Fees'), value: `$${data.result.total_fees}`, tone: 'text-slate-200' },
+              { label: t('إجمالي العمولات', 'Total Fees'), value: formatMoney(data.result.total_fees, currency), tone: 'text-slate-200' },
               { label: t('عدد الصفقات', 'Trades'), value: String(data.result.total_trades), tone: 'text-slate-200' },
             ].map((kpi) => (
               <div key={kpi.label} className={`p-4 tabular-nums ${cardCls}`}>
@@ -465,14 +467,15 @@ export const BacktestPanel: React.FC<Props> = ({ strategies, lang, theme }) => {
                       </td>
                       <td className="py-2.5 text-end text-slate-300">{row.taker_fee_pct}%</td>
                       <td className="py-2.5 text-end text-slate-300">{row.spread_bps} bps</td>
-                      <td className="py-2.5 text-end text-amber-300">${row.total_fees.toFixed(2)}</td>
+                      <td className="py-2.5 text-end text-amber-300">{formatMoney(row.total_fees, currency)}</td>
                       <td className="py-2.5 text-end text-slate-200">{row.total_trades}</td>
                       <td
+                        dir="ltr"
                         className={`py-2.5 text-end font-semibold ${
                           row.net_profit >= 0 ? 'text-emerald-400' : 'text-rose-400'
                         }`}
                       >
-                        {row.net_profit >= 0 ? '+' : ''}${row.net_profit.toFixed(2)}
+                        {formatMoney(row.net_profit, currency, { signed: true })}
                       </td>
                       <td
                         className={`py-2.5 text-end font-semibold ${

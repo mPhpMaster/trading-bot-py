@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { CommandCenterOverview, api } from '../api/client'
 import { downloadCsv } from '../utils/csv'
+import { CurrencyCode, formatMoney, formatPrice, formatUsdRaw } from '../utils/currency'
 import { formatUserError } from '../utils/errors'
 import { usePersistedState } from '../utils/usePersistedState'
 
@@ -18,6 +19,7 @@ export type DeskTheme = 'desk' | 'terminal'
 interface Props {
   lang: 'ar' | 'en'
   theme: DeskTheme
+  currency: CurrencyCode
   brokerId: string
   data: CommandCenterOverview | null
   timeframe: '1D' | '1W' | '1M'
@@ -27,18 +29,12 @@ interface Props {
   onRefreshOverview: () => Promise<void>
 }
 
-type CurrencyCode = 'USD' | 'SAR' | 'EUR'
 type BlotterFilter = 'all' | 'opened' | 'closed'
-
-const FX_RATES: Record<CurrencyCode, { rate: number; symbol: string }> = {
-  USD: { rate: 1.0, symbol: '$' },
-  SAR: { rate: 3.75, symbol: 'SAR ' },
-  EUR: { rate: 0.92, symbol: '€' },
-}
 
 export const CommandCenter: React.FC<Props> = ({
   lang,
   theme,
+  currency,
   brokerId,
   data,
   timeframe,
@@ -47,7 +43,6 @@ export const CommandCenter: React.FC<Props> = ({
   onActivityWindowChange,
   onRefreshOverview,
 }) => {
-  const [currency, setCurrency] = usePersistedState<CurrencyCode>('mbtb_cc_currency_v2', 'USD')
   const [blotterFilter, setBlotterFilter] = usePersistedState<BlotterFilter>('mbtb_cc_filter', 'all')
   const [symbolFilter, setSymbolFilter] = usePersistedState('mbtb_cc_symbol', '')
   const [metricsTab, setMetricsTab] = usePersistedState<'quality' | 'limits'>('mbtb_cc_metrics_tab', 'quality')
@@ -109,23 +104,10 @@ export const CommandCenter: React.FC<Props> = ({
     }
   }
 
-  const fmtMoney = (usdValue: number, signed = false, decimals = 2) => {
-    const cfg = FX_RATES[currency]
-    const converted = usdValue * cfg.rate
-    const sign = signed ? (converted > 0 ? '+' : converted < 0 ? '-' : '') : converted < 0 ? '-' : ''
-    return `${sign}${cfg.symbol}${Math.abs(converted).toLocaleString('en-US', {
-      minimumFractionDigits: decimals,
-      maximumFractionDigits: decimals,
-    })}`
-  }
+  const fmtMoney = (usdValue: number, signed = false, decimals = 2) =>
+    formatMoney(usdValue, currency, { signed, decimals })
 
-  const fmtUsdRaw = (usdValue: number, signed = false) => {
-    const sign = signed ? (usdValue > 0 ? '+' : usdValue < 0 ? '-' : '') : usdValue < 0 ? '-' : ''
-    return `${sign}$${Math.abs(usdValue).toLocaleString('en-US', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })}`
-  }
+  const fmtUsdRaw = (usdValue: number, signed = false) => formatUsdRaw(usdValue, signed)
 
   // Theme tokens (Desk: Slate/Emerald/Violet vs Terminal: Charcoal/Bloomberg Gold)
   const cardCls = isTerminal
@@ -151,7 +133,7 @@ export const CommandCenter: React.FC<Props> = ({
   const svgW = 680
   const svgH = 215
   const padL = 14
-  const padR = 84
+  const padR = 96
   const padT = 16
   const padB = 28
   const plotW = svgW - padL - padR
@@ -334,16 +316,9 @@ export const CommandCenter: React.FC<Props> = ({
           >
             <div className="flex items-center justify-between gap-2">
               {renderTitle(t('رصيد الحساب', 'Account equity'))}
-              <select
-                value={currency}
-                onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
-                aria-label="Display currency"
-                className="rounded border border-[#353d4e] bg-[#0d1119] px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-200"
-              >
-                <option value="USD">USD</option>
-                <option value="SAR">SAR</option>
-                <option value="EUR">EUR</option>
-              </select>
+              <span className="rounded border border-white/10 bg-[#0d1119] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-300">
+                {currency}
+              </span>
             </div>
             <div dir="ltr" className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-white">
               {data ? fmtMoney(data.account.equity) : fmtMoney(0)}
@@ -556,7 +531,7 @@ export const CommandCenter: React.FC<Props> = ({
                         fontSize="9.5"
                         fontFamily="JetBrains Mono, monospace"
                       >
-                        ${Math.round(val).toLocaleString()}
+                        {fmtMoney(val, false, 0)}
                       </text>
                     </g>
                   )
@@ -594,21 +569,21 @@ export const CommandCenter: React.FC<Props> = ({
                     <rect
                       x={padL + plotW + 4}
                       y={activePoint.y - 9}
-                      width="74"
+                      width="88"
                       height="18"
                       rx="4"
                       fill="#10b981"
                     />
                     <text
-                      x={padL + plotW + 41}
+                      x={padL + plotW + 48}
                       y={activePoint.y + 3.5}
                       textAnchor="middle"
                       fill="#022c22"
-                      fontSize="9.5"
+                      fontSize="9"
                       fontWeight="700"
                       fontFamily="JetBrains Mono, monospace"
                     >
-                      ${Math.round(activePoint.point.equity).toLocaleString()}
+                      {fmtMoney(activePoint.point.equity, false, 0)}
                     </text>
                   </g>
                 )}
@@ -754,7 +729,7 @@ export const CommandCenter: React.FC<Props> = ({
                           : '#94a3b8'
                       return (
                         <rect key={tr.id || i} x={x} y={y} width={barW} height={barH} rx="3" fill={fill} opacity="0.88">
-                          <title>{`${tr.symbol}: ${fmtUsdRaw(tr.pnl, true)} (${tr.outcome})`}</title>
+                          <title>{`${tr.symbol}: ${fmtMoney(tr.pnl, true)} (${tr.outcome})`}</title>
                         </rect>
                       )
                     })}
@@ -780,7 +755,7 @@ export const CommandCenter: React.FC<Props> = ({
                     <span key={tr.id || i} className="whitespace-nowrap">
                       {tr.symbol}{' '}
                       <span className={tr.pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
-                        {fmtUsdRaw(tr.pnl, true)}
+                        {fmtMoney(tr.pnl, true)}
                       </span>
                     </span>
                   ))}
@@ -895,7 +870,7 @@ export const CommandCenter: React.FC<Props> = ({
                         </td>
                         <td className="py-1.5 font-semibold text-white">{item.symbol}</td>
                         <td className="py-1.5 text-right text-slate-300">{item.quantity}</td>
-                        <td className="py-1.5 text-right text-slate-300">${item.price.toLocaleString()}</td>
+                        <td className="py-1.5 text-right text-slate-300">{formatPrice(item.price, currency)}</td>
                         <td
                           className={`py-1.5 text-right font-semibold ${
                             item.realized_pnl === null
@@ -905,7 +880,7 @@ export const CommandCenter: React.FC<Props> = ({
                               : 'text-rose-400'
                           }`}
                         >
-                          {item.realized_pnl !== null ? fmtUsdRaw(item.realized_pnl, true) : '—'}
+                          {item.realized_pnl !== null ? fmtMoney(item.realized_pnl, true) : '—'}
                         </td>
                       </tr>
                     ))
@@ -1060,7 +1035,7 @@ export const CommandCenter: React.FC<Props> = ({
                       </td>
                       <td className="py-2 font-bold text-white">{item.symbol}</td>
                       <td className="py-2 text-right text-slate-200">{item.quantity}</td>
-                      <td className="py-2 text-right text-slate-200">${item.price.toLocaleString()}</td>
+                      <td className="py-2 text-right text-slate-200">{formatPrice(item.price, currency)}</td>
                       <td className="py-2 text-right text-emerald-400/80">{item.status}</td>
                       <td
                         className={`py-2 text-right font-bold ${
@@ -1071,7 +1046,7 @@ export const CommandCenter: React.FC<Props> = ({
                             : 'text-rose-400'
                         }`}
                       >
-                        {item.realized_pnl !== null ? fmtUsdRaw(item.realized_pnl, true) : '—'}
+                        {item.realized_pnl !== null ? fmtMoney(item.realized_pnl, true) : '—'}
                       </td>
                     </tr>
                   ))}

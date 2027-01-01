@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react'
 import { Balance, BotStatus, Candle, OrderRecord, Position, StrategyInfo, api } from '../api/client'
+import { CurrencyCode, formatMoney, formatPrice } from '../utils/currency'
 import { formatUserError } from '../utils/errors'
 import { usePersistedState } from '../utils/usePersistedState'
 import { DeskTheme } from './CommandCenter'
@@ -22,6 +23,7 @@ interface Props {
   strategies: StrategyInfo[]
   lang: 'ar' | 'en'
   theme: DeskTheme
+  currency: CurrencyCode
 }
 
 export const TradingTerminal: React.FC<Props> = ({
@@ -30,6 +32,7 @@ export const TradingTerminal: React.FC<Props> = ({
   strategies,
   lang,
   theme,
+  currency,
 }) => {
   const [symbol, setSymbol] = usePersistedState('mbtb_term_symbol', 'BTCUSDT')
   const [interval, setInterval] = usePersistedState('mbtb_term_interval', '1h')
@@ -308,7 +311,7 @@ export const TradingTerminal: React.FC<Props> = ({
   const svgW = 640
   const svgH = 225
   const padL = 12
-  const padR = 82
+  const padR = 96
   const padT = 18
   const padB = 26
   const plotW = svgW - padL - padR
@@ -394,8 +397,9 @@ export const TradingTerminal: React.FC<Props> = ({
   const displayPrice = hoveredPoint ? hoveredPoint.price : lastPrice
   const displayPct = firstPrice > 0 ? ((displayPrice - firstPrice) / firstPrice) * 100 : pctChange
   const strokeColor = pctChange >= 0 ? '#10b981' : '#f43f5e'
-  const fmtPrice = (p: number) =>
-    p < 10 ? `$${p.toFixed(4)}` : `$${p.toLocaleString(undefined, { maximumFractionDigits: 2 })}`
+  const fmtPrice = (p: number) => formatPrice(p, currency)
+  const fmtMoney = (v: number, signed = false) => formatMoney(v, currency, { signed })
+  const isUsdAsset = (asset: string) => ['USD', 'USDT', 'USDC', 'BUSD'].includes(asset.toUpperCase())
 
   const onPriceChartMove = (e: React.MouseEvent<SVGSVGElement>) => {
     if (!chartPoints.length) return
@@ -457,10 +461,12 @@ export const TradingTerminal: React.FC<Props> = ({
           {balances.slice(0, 2).map((b) => (
             <div key={b.asset} className="text-right tabular-nums">
               <div className="text-[10px] uppercase text-slate-400">
-                {t('الرصيد المتاح', 'Available')} ({b.asset})
+                {t('الرصيد المتاح', 'Available')} ({isUsdAsset(b.asset) ? currency : b.asset})
               </div>
-              <div className="font-mono text-sm font-semibold text-emerald-400">
-                {b.free.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+              <div dir="ltr" className="font-mono text-sm font-semibold text-emerald-400">
+                {isUsdAsset(b.asset)
+                  ? fmtMoney(b.free)
+                  : b.free.toLocaleString(undefined, { maximumFractionDigits: 4 })}
               </div>
             </div>
           ))}
@@ -468,7 +474,10 @@ export const TradingTerminal: React.FC<Props> = ({
           <button
             onClick={() => setConfirmReset(true)}
             className="inline-flex items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-300 transition hover:bg-amber-500/20"
-            title={t('إعادة تصفير حساب Paper إلى $10,000', 'Reset Paper Account to $10,000')}
+            title={t(
+              `إعادة تصفير حساب Paper إلى ${formatMoney(10000, currency, { decimals: 0 })}`,
+              `Reset Paper Account to ${formatMoney(10000, currency, { decimals: 0 })}`
+            )}
           >
             <RotateCcw className="h-3.5 w-3.5" />
             {t('تصفير Paper', 'Reset Paper')}
@@ -700,13 +709,13 @@ export const TradingTerminal: React.FC<Props> = ({
                     strokeDasharray="3 3"
                   />
                   <circle cx={hoveredPoint.x} cy={hoveredPoint.y} r="4" fill="#111622" stroke={strokeColor} strokeWidth="2.2" />
-                  <rect x={padL + plotW + 4} y={hoveredPoint.y - 9} width="74" height="18" rx="4" fill={strokeColor} />
+                  <rect x={padL + plotW + 4} y={hoveredPoint.y - 9} width="88" height="18" rx="4" fill={strokeColor} />
                   <text
-                    x={padL + plotW + 41}
+                    x={padL + plotW + 48}
                     y={hoveredPoint.y + 3.5}
                     textAnchor="middle"
                     fill="#090d16"
-                    fontSize="9.5"
+                    fontSize="9"
                     fontWeight="700"
                     fontFamily="JetBrains Mono, monospace"
                   >
@@ -1010,9 +1019,10 @@ export const TradingTerminal: React.FC<Props> = ({
                       <td className="py-2.5 text-white">{p.symbol}</td>
                       <td className={p.side === 'BUY' ? 'text-emerald-400' : 'text-rose-400'}>{p.side}</td>
                       <td className="py-2.5 text-end text-slate-200">{p.quantity}</td>
-                      <td className="py-2.5 text-end text-slate-300">${p.entry_price.toLocaleString()}</td>
+                      <td className="py-2.5 text-end text-slate-300">{fmtPrice(p.entry_price)}</td>
                       <td className="py-2.5 text-end text-[10px] text-slate-400">
-                        {p.stop_loss ? `SL:${p.stop_loss}` : '—'} / {p.take_profit ? `TP:${p.take_profit}` : '—'}
+                        {p.stop_loss ? `SL:${fmtPrice(p.stop_loss)}` : '—'} /{' '}
+                        {p.take_profit ? `TP:${fmtPrice(p.take_profit)}` : '—'}
                       </td>
                       <td
                         dir="ltr"
@@ -1020,7 +1030,7 @@ export const TradingTerminal: React.FC<Props> = ({
                           p.unrealized_pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'
                         }`}
                       >
-                        {p.unrealized_pnl >= 0 ? '+' : ''}${p.unrealized_pnl.toFixed(2)}
+                        {fmtMoney(p.unrealized_pnl, true)}
                       </td>
                       <td className="py-2.5 text-end">
                         <button
@@ -1049,8 +1059,8 @@ export const TradingTerminal: React.FC<Props> = ({
             </h3>
             <p className="mt-2 text-xs leading-relaxed text-slate-300">
               {t(
-                'سيتم إغلاق ومسح جميع صفقات وسجل أوامر Paper للوسيط الحالي وإعادة الرصيد إلى $10,000.',
-                'This clears all open paper positions and order history for this broker and resets balance to $10,000.'
+                `سيتم إغلاق ومسح جميع صفقات وسجل أوامر Paper للوسيط الحالي وإعادة الرصيد إلى ${formatMoney(10000, currency, { decimals: 0 })}.`,
+                `This clears all open paper positions and order history for this broker and resets balance to ${formatMoney(10000, currency, { decimals: 0 })}.`
               )}
             </p>
             <div className="mt-4 flex justify-end gap-2">
@@ -1064,7 +1074,10 @@ export const TradingTerminal: React.FC<Props> = ({
                 onClick={() => void handleResetPaper()}
                 className="rounded-lg bg-amber-500 px-4 py-1.5 text-xs font-bold text-slate-950 hover:bg-amber-400"
               >
-                {t('تصفير وإعادة للـ $10,000', 'Reset to $10,000')}
+                {t(
+                  `تصفير وإعادة إلى ${formatMoney(10000, currency, { decimals: 0 })}`,
+                  `Reset to ${formatMoney(10000, currency, { decimals: 0 })}`
+                )}
               </button>
             </div>
           </div>
